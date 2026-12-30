@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard — DeadlyDev MD Bot</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --green: #25D366; --green-dark: #128C7E; --green-light: #34eb7a;
+            --bg: #0a0a0f; --surface: #111118; --surface2: #1a1a26;
+            --border: #222233; --text: #fff; --text-muted: #888899;
+            --danger: #FF4757;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: 'Inter', sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+
+        /* ── Sidebar ── */
+        .sidebar {
+            position: fixed; top: 0; left: 0; height: 100vh; width: 230px;
+            background: var(--surface); border-right: 1px solid var(--border);
+            display: flex; flex-direction: column; z-index: 50;
+            transition: transform .3s;
+        }
+        .sidebar-brand {
+            display: flex; align-items: center; gap: .7rem; padding: 1.4rem 1.2rem;
+            border-bottom: 1px solid var(--border);
+        }
+        .brand-logo {
+            width: 36px; height: 36px; border-radius: 10px;
+            background: linear-gradient(135deg, var(--green-dark), var(--green));
+            display: flex; align-items: center; justify-content: center; font-size: 1.1rem;
+        }
+        .brand-name { font-weight: 700; font-size: .9rem; }
+        .brand-sub  { font-size: .7rem; color: var(--text-muted); }
+
+        .sidebar-nav { flex: 1; padding: 1rem .75rem; }
+        .nav-item {
+            display: flex; align-items: center; gap: .65rem;
+            padding: .65rem .9rem; border-radius: 10px; cursor: pointer;
+            font-size: .88rem; font-weight: 500; color: var(--text-muted);
+            transition: all .2s; text-decoration: none; margin-bottom: .25rem;
+        }
+        .nav-item:hover, .nav-item.active { background: rgba(37,211,102,.08); color: var(--green); }
+        .nav-item .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); margin-left: auto; }
+
+        .sidebar-footer { padding: .75rem; border-top: 1px solid var(--border); }
+        .logout-btn {
+            width: 100%; padding: .65rem; border-radius: 10px;
+            background: rgba(255,71,87,.08); border: 1px solid rgba(255,71,87,.2);
+            color: var(--danger); font-size: .85rem; font-weight: 600; cursor: pointer;
+            transition: all .2s;
+        }
+        .logout-btn:hover { background: rgba(255,71,87,.15); }
+
+        /* ── Mobile header ── */
+        .mobile-header {
+            display: none; position: sticky; top: 0; z-index: 40;
+            background: var(--surface); border-bottom: 1px solid var(--border);
+            padding: .9rem 1rem; align-items: center; justify-content: space-between;
+        }
+        .hamburger { background: none; border: none; cursor: pointer; padding: .2rem; }
+        .hamburger span { display: block; width: 22px; height: 2px; background: var(--text); margin: 4px 0; border-radius: 2px; }
+        .mobile-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.5); z-index: 49; display: none; }
+
+        @media (max-width: 768px) {
+            .sidebar { transform: translateX(-100%); }
+            .sidebar.open { transform: translateX(0); }
+            .mobile-header { display: flex; }
+            .main { margin-left: 0 !important; }
+            .mobile-overlay.show { display: block; }
+        }
+
+        /* ── Main ── */
+        .main { margin-left: 230px; padding: 1.75rem; min-height: 100vh; }
+
+        .page-title { font-size: 1.4rem; font-weight: 700; margin-bottom: 1.5rem; }
+
+        /* ── Status card ── */
+        .bot-card {
+            background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+            padding: 1.5rem; margin-bottom: 1.5rem;
+            display: flex; align-items: center; gap: 1.25rem; flex-wrap: wrap;
+        }
+        .bot-avatar {
+            width: 58px; height: 58px; border-radius: 50%;
+            background: linear-gradient(135deg, var(--green-dark), var(--green));
+            display: flex; align-items: center; justify-content: center;
+            font-size: 1.5rem; flex-shrink: 0;
+        }
+        .bot-info { flex: 1; min-width: 0; }
+        .bot-info h2 { font-size: 1.1rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .bot-info p  { font-size: .82rem; color: var(--text-muted); margin-top: .25rem; }
+        .online-badge {
+            padding: .35rem .85rem; border-radius: 20px; font-size: .78rem; font-weight: 600;
+            background: rgba(37,211,102,.1); color: var(--green); border: 1px solid rgba(37,211,102,.25);
+        }
+        .offline-badge {
+            padding: .35rem .85rem; border-radius: 20px; font-size: .78rem; font-weight: 600;
+            background: rgba(255,71,87,.1); color: var(--danger); border: 1px solid rgba(255,71,87,.25);
+        }
+
+        /* ── Stats grid ── */
+        .stats-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 1rem; margin-bottom: 1.5rem; }
+        .stat-card {
+            background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+            padding: 1.1rem; text-align: center;
+        }
+        .stat-icon { font-size: 1.4rem; margin-bottom: .4rem; }
+        .stat-val  { font-size: 1.4rem; font-weight: 800; color: var(--green); }
+        .stat-lbl  { font-size: .75rem; color: var(--text-muted); margin-top: .2rem; }
+
+        /* ── Settings ── */
+        .settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; }
+        @media (max-width: 600px) { .settings-grid { grid-template-columns: 1fr; } }
+
+        .section-title { font-size: .85rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase; letter-spacing: .5px; margin-bottom: 1rem; }
+        .card {
+            background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 1.4rem;
+        }
+        .form-group { margin-bottom: 1rem; }
+        label { display: block; font-size: .8rem; font-weight: 500; color: var(--text-muted); margin-bottom: .4rem; }
+        input {
+            width: 100%; padding: .65rem .9rem; border-radius: 9px;
+            background: var(--surface2); border: 1px solid var(--border);
+            color: var(--text); font-size: .88rem; outline: none; transition: border-color .2s;
+        }
+        input:focus { border-color: var(--green); }
+        .btn {
+            padding: .65rem 1.25rem; border-radius: 9px; border: none;
+            font-size: .88rem; font-weight: 600; cursor: pointer; transition: all .2s;
+        }
+        .btn-primary  { background: var(--green); color: #000; }
+        .btn-primary:hover { background: var(--green-light); }
+        .btn-danger   { background: rgba(255,71,87,.1); color: var(--danger); border: 1px solid rgba(255,71,87,.25); }
+        .btn-danger:hover { background: rgba(255,71,87,.2); }
+
+        .toast {
+            position: fixed; bottom: 1.5rem; right: 1.5rem; z-index: 999;
+            background: var(--surface); border: 1px solid var(--border);
+            padding: .75rem 1.25rem; border-radius: 12px; font-size: .88rem;
+            display: none; align-items: center; gap: .5rem;
+            box-shadow: 0 8px 32px rgba(0,0,0,.4);
+        }
+        .toast.show { display: flex; }
+        .toast.ok  { border-color: rgba(37,211,102,.3); color: var(--green); }
+        .toast.err { border-color: rgba(255,71,87,.3);  color: var(--danger); }
+
+        /* ── Admin list ── */
+        .admin-list { display: flex; flex-direction: column; gap: .5rem; margin-bottom: 1rem; max-height: 180px; overflow-y: auto; }
+        .admin-item {
+            display: flex; align-items: center; justify-content: space-between;
+            background: var(--surface2); padding: .5rem .85rem; border-radius: 8px;
+            font-size: .83rem;
+        }
+        .admin-item button { background: none; border: none; cursor: pointer; color: var(--danger); font-size: 1rem; }
+
+        /* ── Commands list ── */
+        .cmd-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: .5rem; }
+        .cmd-chip {
+            background: var(--surface2); border: 1px solid var(--border);
+            border-radius: 8px; padding: .4rem .75rem; font-size: .78rem;
+            font-weight: 500; color: var(--text-muted);
+        }
+    </style>
+</head>
+<body>
+
+<!-- Mobile overlay -->
+<div class="mobile-overlay" id="overlay" onclick="closeSidebar()"></div>
+
+<!-- Mobile header -->
+<div class="mobile-header">
+    <button class="hamburger" onclick="openSidebar()">
+        <span></span><span></span><span></span>
+    </button>
+    <strong style="font-size:.9rem">DeadlyDev MD Bot</strong>
+    <span style="font-size:1.2rem">🤖</span>
+</div>
+
+<!-- Sidebar -->
+<nav class="sidebar" id="sidebar">
+    <div class="sidebar-brand">
+        <div class="brand-logo">🤖</div>
+        <div>
+            <div class="brand-name">DeadlyDev MD</div>
+            <div class="brand-sub">WhatsApp Bot</div>
+        </div>
+    </div>
+    <div class="sidebar-nav">
+        <a class="nav-item active" href="#overview" onclick="showSection('overview',this)">📊 Overview</a>
+        <a class="nav-item" href="#settings" onclick="showSection('settings',this)">⚙️ Settings</a>
+        <a class="nav-item" href="#admins" onclick="showSection('admins',this)">👑 Admins</a>
+        <a class="nav-item" href="#commands" onclick="showSection('commands',this)">📦 Commands</a>
+    </div>
+    <div class="sidebar-footer">
+        <button class="logout-btn" onclick="doLogout()">🚪 Logout</button>
+    </div>
+</nav>
+
+<!-- Main content -->
+<div class="main">
+
+    <!-- Overview -->
+    <div id="sec-overview">
+        <div class="page-title">Overview</div>
+
+        <div class="bot-card">
+            <div class="bot-avatar">🤖</div>
+            <div class="bot-info">
+                <h2 id="dispBotname">—</h2>
+                <p id="dispPhone">📱 Loading...</p>
+            </div>
+            <span id="statusBadge" class="online-badge">● Online</span>
+        </div>
+
+        <div class="stats-grid">
+            <div class="stat-card"><div class="stat-icon">⏰</div><div class="stat-val" id="statUptime">0s</div><div class="stat-lbl">Uptime</div></div>
+            <div class="stat-card"><div class="stat-icon">📦</div><div class="stat-val" id="statCmds">0</div><div class="stat-lbl">Commands</div></div>
+            <div class="stat-card"><div class="stat-icon">⚡</div><div class="stat-val" id="statEvnts">0</div><div class="stat-lbl">Events</div></div>
+            <div class="stat-card"><div class="stat-icon">🔢</div><div class="stat-val" id="statBots">0</div><div class="stat-lbl">Active Bots</div></div>
+        </div>
+    </div>
+
+    <!-- Settings -->
+    <div id="sec-settings" style="display:none">
+        <div class="page-title">Settings</div>
+        <div class="settings-grid">
+            <div class="card">
+                <div class="section-title">Bot Name</div>
+                <div class="form-group">
+                    <input type="text" id="cfgBotname" placeholder="Bot name">
+                </div>
+                <button class="btn btn-primary" onclick="saveCfg('botname','cfgBotname')">Save</button>
+            </div>
+            <div class="card">
+                <div class="section-title">Prefix</div>
+                <div class="form-group">
+                    <input type="text" id="cfgPrefix" placeholder="Prefix (max 5 chars)" maxlength="5">
+                </div>
+                <button class="btn btn-primary" onclick="saveCfg('prefix','cfgPrefix')">Save</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Admins -->
+    <div id="sec-admins" style="display:none">
+        <div class="page-title">Admin Management</div>
+        <div class="card">
+            <div class="section-title">Current Admins</div>
+            <div class="admin-list" id="adminList"></div>
+            <div style="display:flex;gap:.5rem;flex-wrap:wrap">
+                <input type="text" id="newAdmin" placeholder="Phone (e.g. 923001234567)" style="flex:1;min-width:180px">
+                <button class="btn btn-primary" onclick="addAdmin()">Add Admin</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Commands -->
+    <div id="sec-commands" style="display:none">
+        <div class="page-title">Commands</div>
+        <div class="card">
+            <div class="cmd-grid" id="cmdGrid"></div>
+        </div>
+    </div>
+
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+    const token = localStorage.getItem('token');
+    const botid = localStorage.getItem('botid');
+    if (!token || !botid) { window.location.href = '/'; }
+
+    const headers = { 'Authorization': `Bearer ${token}`, 'x-botid': botid, 'Content-Type': 'application/json' };
+
+    let profileData = {};
+    let statsTimer  = null;
+
+    function openSidebar()  { document.getElementById('sidebar').classList.add('open');  document.getElementById('overlay').classList.add('show'); }
+    function closeSidebar() { document.getElementById('sidebar').classList.remove('open'); document.getElementById('overlay').classList.remove('show'); }
+
+    function showSection(id, el) {
+        ['overview','settings','admins','commands'].forEach(s => document.getElementById('sec-'+s).style.display = 'none');
+        document.getElementById('sec-'+id).style.display = 'block';
+        document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+        if (el) el.classList.add('active');
+        closeSidebar();
+        if (id === 'admins') renderAdmins();
+        if (id === 'commands') loadCommands();
+        return false;
+    }
+
+    function showToast(msg, type='ok') {
+        const el = document.getElementById('toast');
+        el.textContent = msg;
+        el.className = `toast show ${type}`;
+        setTimeout(() => el.className = 'toast', 2500);
+    }
+
+    function formatUptime(s) {
+        const d = Math.floor(s / 86400), h = Math.floor((s%86400)/3600), m = Math.floor((s%3600)/60), sec = s%60;
+        if (d > 0) return `${d}d ${h}h ${m}m`;
+        if (h > 0) return `${h}h ${m}m`;
+        if (m > 0) return `${m}m ${sec}s`;
+        return `${sec}s`;
+    }
+
+    async function loadProfile() {
+        try {
+            const r = await fetch('/api/profile', { headers });
+            if (!r.ok) { localStorage.clear(); window.location.href = '/'; return; }
+            profileData = await r.json();
+            document.getElementById('dispBotname').textContent = profileData.botname || 'DeadlyDev MD Bot';
+            document.getElementById('dispPhone').textContent   = '📱 ' + (profileData.uid || '—');
+            document.getElementById('statusBadge').className   = profileData.online ? 'online-badge' : 'offline-badge';
+            document.getElementById('statusBadge').textContent = profileData.online ? '● Online' : '● Offline';
+            document.getElementById('statUptime').textContent  = formatUptime(profileData.time || 0);
+            document.getElementById('cfgBotname').value = profileData.botname || '';
+            document.getElementById('cfgPrefix').value  = profileData.prefix  || '.';
+        } catch {}
+    }
+
+    async function loadStats() {
+        try {
+            const r = await fetch('/api/stats');
+            const d = await r.json();
+            document.getElementById('statCmds').textContent  = d.totalCommands || 0;
+            document.getElementById('statEvnts').textContent = d.totalEvents   || 0;
+            document.getElementById('statBots').textContent  = d.activeBots    || 0;
+        } catch {}
+    }
+
+    async function saveCfg(type, inputId) {
+        const content = document.getElementById(inputId).value.trim();
+        if (!content) return showToast('Field cannot be empty.', 'err');
+        try {
+            const r = await fetch('/api/configure', { method: 'POST', headers, body: JSON.stringify({ type, content }) });
+            const d = await r.json();
+            if (!r.ok) return showToast(d.error || 'Error.', 'err');
+            showToast('✅ ' + d.message, 'ok');
+            loadProfile();
+        } catch { showToast('Network error.', 'err'); }
+    }
+
+    function renderAdmins() {
+        const list = document.getElementById('adminList');
+        list.innerHTML = '';
+        const admins = profileData.admins || [];
+        if (!admins.length) { list.innerHTML = '<div style="color:var(--text-muted);font-size:.83rem;padding:.5rem">No admins added.</div>'; return; }
+        admins.forEach(a => {
+            const item = document.createElement('div');
+            item.className = 'admin-item';
+            item.innerHTML = `<span>+${a.replace('@s.whatsapp.net','').replace(':','')}</span><button onclick="removeAdmin('${a}')">✕</button>`;
+            list.appendChild(item);
+        });
+    }
+
+    async function addAdmin() {
+        const phone = document.getElementById('newAdmin').value.trim().replace(/[^0-9]/g,'');
+        if (!phone) return showToast('Enter a phone number.', 'err');
+        try {
+            const r = await fetch('/api/configure', { method: 'POST', headers, body: JSON.stringify({ type: 'admin', content: phone }) });
+            const d = await r.json();
+            if (!r.ok) return showToast(d.error || 'Error.', 'err');
+            showToast('✅ Admin added.', 'ok');
+            document.getElementById('newAdmin').value = '';
+            await loadProfile();
+            renderAdmins();
+        } catch { showToast('Network error.', 'err'); }
+    }
+
+    async function removeAdmin(jid) {
+        try {
+            const r = await fetch('/api/configure', { method: 'POST', headers, body: JSON.stringify({ type: 'removeadmin', content: jid }) });
+            const d = await r.json();
+            if (!r.ok) return showToast(d.error || 'Error.', 'err');
+            showToast('Admin removed.', 'ok');
+            await loadProfile();
+            renderAdmins();
+        } catch {}
+    }
+
+    async function loadCommands() {
+        try {
+            const r = await fetch('/api/commands');
+            const cmds = await r.json();
+            const grid = document.getElementById('cmdGrid');
+            grid.innerHTML = '';
+            cmds.forEach(c => {
+                const chip = document.createElement('div');
+                chip.className = 'cmd-chip';
+                chip.title = c.description || '';
+                chip.textContent = (profileData.prefix || '.') + c.name;
+                grid.appendChild(chip);
+            });
+        } catch {}
+    }
+
+    async function doLogout() {
+        try { await fetch('/api/logout', { method: 'POST', headers }); } catch {}
+        localStorage.clear();
+        window.location.href = '/';
+    }
+
+    (async () => {
+        await loadProfile();
+        await loadStats();
+        statsTimer = setInterval(async () => {
+            await loadProfile();
+            await loadStats();
+        }, 5000);
+    })();
+</script>
+</body>
+</html>

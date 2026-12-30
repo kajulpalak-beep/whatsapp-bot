@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DeadlyDev MD Bot</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --green: #25D366;
+            --green-dark: #128C7E;
+            --green-light: #34eb7a;
+            --bg: #0a0a0f;
+            --surface: #111118;
+            --surface2: #1a1a26;
+            --border: #222233;
+            --text: #ffffff;
+            --text-muted: #888899;
+            --danger: #FF4757;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: 'Inter', sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+
+        .bg-glow {
+            position: fixed; inset: 0; pointer-events: none; z-index: 0;
+            background:
+                radial-gradient(ellipse 70% 40% at 20% 10%, rgba(37,211,102,0.07), transparent),
+                radial-gradient(ellipse 60% 40% at 80% 90%, rgba(18,140,126,0.06), transparent);
+        }
+
+        .page { position: relative; z-index: 1; min-height: 100vh; display: flex; flex-direction: column; }
+
+        /* ── Header ── */
+        header {
+            text-align: center; padding: 2.5rem 1rem 1.5rem;
+        }
+        .logo-wrap {
+            display: inline-flex; align-items: center; gap: .75rem;
+            background: linear-gradient(135deg, var(--green-dark), var(--green));
+            padding: .6rem 1.4rem; border-radius: 50px; margin-bottom: 1rem;
+        }
+        .logo-wrap svg { width: 22px; height: 22px; fill: #fff; }
+        .logo-wrap span { font-size: .85rem; font-weight: 700; color: #fff; letter-spacing: .5px; }
+        header h1 { font-size: clamp(1.8rem, 5vw, 2.8rem); font-weight: 800; letter-spacing: -.5px; }
+        header h1 span { color: var(--green); }
+        header p { color: var(--text-muted); margin-top: .4rem; font-size: .9rem; }
+
+        /* ── Main content ── */
+        .main { flex: 1; display: flex; align-items: flex-start; justify-content: center; padding: 1rem 1rem 3rem; }
+
+        .cards-wrap {
+            width: 100%; max-width: 960px;
+            display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem;
+        }
+        @media (max-width: 700px) {
+            .cards-wrap { grid-template-columns: 1fr; }
+        }
+
+        .card {
+            background: var(--surface); border: 1px solid var(--border);
+            border-radius: 18px; padding: 1.75rem;
+        }
+        .card-title {
+            font-size: 1rem; font-weight: 700; margin-bottom: 1.25rem;
+            display: flex; align-items: center; gap: .5rem;
+        }
+        .card-title .icon {
+            width: 32px; height: 32px; border-radius: 8px;
+            display: flex; align-items: center; justify-content: center;
+            background: rgba(37,211,102,0.12); font-size: 1rem;
+        }
+
+        /* ── Form elements ── */
+        .form-group { margin-bottom: 1rem; }
+        label { display: block; font-size: .8rem; font-weight: 500; color: var(--text-muted); margin-bottom: .4rem; }
+        input, select {
+            width: 100%; padding: .7rem 1rem; border-radius: 10px;
+            background: var(--surface2); border: 1px solid var(--border);
+            color: var(--text); font-size: .9rem; outline: none;
+            transition: border-color .2s;
+        }
+        input:focus, select:focus { border-color: var(--green); }
+        input::placeholder { color: var(--text-muted); }
+
+        .btn {
+            width: 100%; padding: .8rem; border-radius: 10px; border: none;
+            font-size: .95rem; font-weight: 600; cursor: pointer;
+            transition: all .2s;
+        }
+        .btn-primary { background: var(--green); color: #000; }
+        .btn-primary:hover { background: var(--green-light); }
+        .btn-primary:disabled { background: #1a4a2a; color: #555; cursor: not-allowed; }
+        .btn-outline { background: transparent; border: 1px solid var(--border); color: var(--text-muted); margin-top: .5rem; }
+        .btn-outline:hover { border-color: var(--green); color: var(--green); }
+
+        .alert {
+            padding: .7rem 1rem; border-radius: 8px; font-size: .85rem;
+            margin-top: .75rem; display: none;
+        }
+        .alert.error   { background: rgba(255,71,87,.1); border: 1px solid rgba(255,71,87,.3); color: #FF4757; }
+        .alert.success { background: rgba(37,211,102,.1); border: 1px solid rgba(37,211,102,.3); color: var(--green); }
+        .alert.show { display: block; }
+
+        /* ── Tab bar ── */
+        .tabs { display: flex; gap: .5rem; margin-bottom: 1.25rem; background: var(--surface2); padding: .35rem; border-radius: 10px; }
+        .tab {
+            flex: 1; padding: .55rem; border-radius: 8px; border: none;
+            background: transparent; color: var(--text-muted);
+            font-size: .85rem; font-weight: 600; cursor: pointer; transition: all .2s;
+        }
+        .tab.active { background: var(--green); color: #000; }
+
+        /* ── QR area ── */
+        .qr-area {
+            background: var(--surface2); border: 1px dashed var(--border);
+            border-radius: 14px; padding: 1.5rem;
+            display: flex; flex-direction: column; align-items: center;
+            gap: 1rem; min-height: 240px; justify-content: center;
+        }
+        .qr-area img { width: 180px; height: 180px; border-radius: 10px; display: none; }
+        .qr-area .qr-placeholder {
+            width: 180px; height: 180px; border-radius: 10px;
+            background: var(--border);
+            display: flex; align-items: center; justify-content: center;
+            flex-direction: column; gap: .5rem; color: var(--text-muted); font-size: .8rem; text-align: center;
+        }
+        .qr-spin {
+            width: 36px; height: 36px; border: 3px solid var(--border);
+            border-top-color: var(--green); border-radius: 50%;
+            animation: spin .8s linear infinite; display: none;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        .status-badge {
+            font-size: .78rem; font-weight: 600; padding: .3rem .8rem;
+            border-radius: 20px; display: inline-flex; align-items: center; gap: .35rem;
+        }
+        .status-badge.waiting  { background: rgba(255,165,0,.1); color: #FFA502; border: 1px solid rgba(255,165,0,.3); }
+        .status-badge.ready    { background: rgba(37,211,102,.1); color: var(--green); border: 1px solid rgba(37,211,102,.3); }
+        .status-badge.error    { background: rgba(255,71,87,.1);  color: #FF4757;  border: 1px solid rgba(255,71,87,.3); }
+        .status-badge.connected { background: rgba(37,211,102,.15); color: var(--green-light); border: 1px solid rgba(37,211,102,.4); }
+
+        /* ── Pairing code ── */
+        .pairing-code {
+            font-size: 2rem; font-weight: 800; letter-spacing: 8px;
+            color: var(--green); font-family: monospace;
+            background: var(--surface2); padding: 1rem 2rem; border-radius: 12px;
+            border: 1px solid rgba(37,211,102,.2); display: none;
+        }
+
+        .divider { text-align: center; color: var(--text-muted); font-size: .8rem; margin: .75rem 0; }
+
+        footer { text-align: center; padding: 1.5rem; color: var(--text-muted); font-size: .8rem; }
+        footer a { color: var(--green); text-decoration: none; }
+    </style>
+</head>
+<body>
+<div class="bg-glow"></div>
+<div class="page">
+    <header>
+        <div class="logo-wrap">
+            <svg viewBox="0 0 24 24"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z"/></svg>
+            <span>DeadlyDev MD Bot</span>
+        </div>
+        <h1>DeadlyDev <span>MD</span> Bot</h1>
+        <p>WhatsApp Multi-Device Bot by Kashif Raza</p>
+    </header>
+
+    <div class="main">
+        <div class="cards-wrap">
+
+            <!-- ── Login Card ── -->
+            <div class="card">
+                <div class="card-title">
+                    <div class="icon">🔐</div>
+                    Login to Dashboard
+                </div>
+                <div class="form-group">
+                    <label>Username</label>
+                    <input type="text" id="loginUser" placeholder="Enter username">
+                </div>
+                <div class="form-group">
+                    <label>Password</label>
+                    <input type="password" id="loginPass" placeholder="Enter password">
+                </div>
+                <button class="btn btn-primary" id="loginBtn" onclick="doLogin()">Login</button>
+                <div class="alert" id="loginAlert"></div>
+            </div>
+
+            <!-- ── Add Bot Card ── -->
+            <div class="card">
+                <div class="card-title">
+                    <div class="icon">➕</div>
+                    Add New Bot
+                </div>
+
+                <!-- Step 1: Config form -->
+                <div id="botForm">
+                    <div class="form-group">
+                        <label>Bot Name</label>
+                        <input type="text" id="botName" placeholder="e.g. DeadlyDev MD Bot" value="DeadlyDev MD Bot">
+                    </div>
+                    <div class="form-group">
+                        <label>Prefix</label>
+                        <input type="text" id="botPrefix" placeholder="e.g. ." value="." maxlength="5">
+                    </div>
+                    <div class="form-group">
+                        <label>Admin Number (with country code)</label>
+                        <input type="text" id="botAdmin" placeholder="e.g. 923001234567">
+                    </div>
+                    <div class="divider">— Dashboard Credentials —</div>
+                    <div class="form-group">
+                        <label>Dashboard Username</label>
+                        <input type="text" id="newUser" placeholder="Choose a username">
+                    </div>
+                    <div class="form-group">
+                        <label>Dashboard Password</label>
+                        <input type="password" id="newPass" placeholder="Choose a password">
+                    </div>
+
+                    <div class="tabs" style="margin-top:.5rem">
+                        <button class="tab active" id="tabQr" onclick="switchMethod('qr')">📷 QR Code</button>
+                        <button class="tab" id="tabPhone" onclick="switchMethod('phone')">📱 Phone Number</button>
+                    </div>
+
+                    <div id="phoneGroup" style="display:none" class="form-group">
+                        <label>Phone Number (with country code)</label>
+                        <input type="text" id="phoneNum" placeholder="e.g. 923001234567">
+                    </div>
+
+                    <button class="btn btn-primary" id="createBtn" onclick="createSession()">Connect Bot</button>
+                    <div class="alert" id="createAlert"></div>
+                </div>
+
+                <!-- Step 2: QR / Pairing display -->
+                <div id="pairingDisplay" style="display:none">
+                    <div class="qr-area" id="qrArea">
+                        <div class="qr-placeholder" id="qrPlaceholder">
+                            <div class="qr-spin" id="qrSpin" style="display:block"></div>
+                            <span id="qrHint">Generating QR...</span>
+                        </div>
+                        <img id="qrImg" src="" alt="QR Code">
+                        <div class="pairing-code" id="pairingCode"></div>
+                        <div class="status-badge waiting" id="statusBadge">⏳ Waiting...</div>
+                    </div>
+                    <button class="btn btn-outline" onclick="cancelSession()">✕ Cancel</button>
+                </div>
+            </div>
+
+        </div>
+    </div>
+
+    <footer>Made with ❤️ by <a href="https://facebook.com/imkashifraza" target="_blank">Kashif Raza</a></footer>
+</div>
+
+<script>
+    let sessionId   = null;
+    let pollTimer   = null;
+    let curMethod   = 'qr';
+
+    function switchMethod(m) {
+        curMethod = m;
+        document.getElementById('tabQr').classList.toggle('active', m === 'qr');
+        document.getElementById('tabPhone').classList.toggle('active', m === 'phone');
+        document.getElementById('phoneGroup').style.display = m === 'phone' ? 'block' : 'none';
+    }
+
+    function showAlert(id, msg, type) {
+        const el = document.getElementById(id);
+        el.textContent = msg;
+        el.className = `alert ${type} show`;
+    }
+
+    async function doLogin() {
+        const btn  = document.getElementById('loginBtn');
+        const user = document.getElementById('loginUser').value.trim();
+        const pass = document.getElementById('loginPass').value;
+        if (!user || !pass) return showAlert('loginAlert', 'Enter username and password.', 'error');
+        btn.disabled = true; btn.textContent = 'Logging in...';
+        try {
+            const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: user, password: pass }) });
+            const d = await r.json();
+            if (!r.ok) { showAlert('loginAlert', d.error || 'Login failed.', 'error'); return; }
+            localStorage.setItem('token', d.token);
+            localStorage.setItem('botid', d.botid);
+            window.location.href = '/dashboard';
+        } catch { showAlert('loginAlert', 'Network error.', 'error'); }
+        finally { btn.disabled = false; btn.textContent = 'Login'; }
+    }
+
+    async function createSession() {
+        const btn = document.getElementById('createBtn');
+        const botname  = document.getElementById('botName').value.trim() || 'DeadlyDev MD Bot';
+        const prefix   = document.getElementById('botPrefix').value.trim() || '.';
+        const botadmin = document.getElementById('botAdmin').value.trim();
+        const username = document.getElementById('newUser').value.trim();
+        const password = document.getElementById('newPass').value;
+        const phone    = document.getElementById('phoneNum').value.trim();
+
+        if (!username || !password) return showAlert('createAlert', 'Dashboard username and password required.', 'error');
+        if (curMethod === 'phone' && !phone) return showAlert('createAlert', 'Phone number required.', 'error');
+
+        btn.disabled = true; btn.textContent = 'Connecting...';
+        try {
+            const body = { method: curMethod, botname, prefix, username, password, botadmin };
+            if (curMethod === 'phone') body.phone = phone;
+
+            const r = await fetch('/api/create-session', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+            const d = await r.json();
+            if (!r.ok) { showAlert('createAlert', d.error || 'Failed.', 'error'); btn.disabled = false; btn.textContent = 'Connect Bot'; return; }
+
+            sessionId = d.sessionId;
+
+            document.getElementById('botForm').style.display = 'none';
+            document.getElementById('pairingDisplay').style.display = 'block';
+
+            if (curMethod === 'phone') {
+                // Pairing code comes async via polling; show spinner with hint
+                setStatus('waiting', '⏳ Generating pairing code...');
+                document.getElementById('qrSpin').style.display = 'block';
+                document.getElementById('qrHint').textContent = 'Connecting to WhatsApp...';
+            }
+
+            startPolling();
+        } catch (e) { showAlert('createAlert', 'Network error.', 'error'); btn.disabled = false; btn.textContent = 'Connect Bot'; }
+    }
+
+    function showPairingCode(code) {
+        const pc = document.getElementById('pairingCode');
+        pc.textContent = code;
+        pc.style.display = 'block';
+        document.getElementById('qrPlaceholder').style.display = 'none';
+        document.getElementById('qrImg').style.display = 'none';
+        setStatus('pairing', '📱 Enter code on your phone');
+    }
+
+    function setStatus(type, text) {
+        const badge = document.getElementById('statusBadge');
+        badge.textContent = text;
+        badge.className = `status-badge ${type}`;
+    }
+
+    function startPolling() {
+        if (pollTimer) clearInterval(pollTimer);
+        pollTimer = setInterval(pollStatus, 2500);
+        pollStatus();
+    }
+
+    async function pollStatus() {
+        if (!sessionId) return;
+        try {
+            const r = await fetch(`/api/session-status/${sessionId}`);
+            const d = await r.json();
+
+            if (d.status === 'qr_ready' && d.qr) {
+                const img = document.getElementById('qrImg');
+                img.src = d.qr;
+                img.style.display = 'block';
+                document.getElementById('qrPlaceholder').style.display = 'none';
+                setStatus('ready', '📷 Scan QR with WhatsApp');
+            }
+
+            if (d.status === 'pairing' && d.pairingCode) {
+                const pc = document.getElementById('pairingCode');
+                if (pc.style.display !== 'block') showPairingCode(d.pairingCode);
+            }
+
+            if (d.status === 'connected') {
+                clearInterval(pollTimer);
+                setStatus('connected', '✅ Connected! Redirecting...');
+                if (d.token && d.botid) {
+                    localStorage.setItem('token', d.token);
+                    localStorage.setItem('botid', d.botid);
+                    setTimeout(() => { window.location.href = '/dashboard'; }, 1200);
+                } else {
+                    setTimeout(() => { location.reload(); }, 1500);
+                }
+            }
+
+            if (d.status === 'error') {
+                clearInterval(pollTimer);
+                setStatus('error', '❌ ' + (d.error || 'Failed'));
+            }
+
+            if (d.status === 'not_found') clearInterval(pollTimer);
+        } catch {}
+    }
+
+    async function cancelSession() {
+        if (sessionId) {
+            try { await fetch(`/api/cancel-session/${sessionId}`, { method: 'DELETE' }); } catch {}
+            sessionId = null;
+        }
+        clearInterval(pollTimer);
+        document.getElementById('botForm').style.display = 'block';
+        document.getElementById('pairingDisplay').style.display = 'none';
+        document.getElementById('createBtn').disabled = false;
+        document.getElementById('createBtn').textContent = 'Connect Bot';
+    }
+
+    document.querySelectorAll('input').forEach(i => {
+        i.addEventListener('keypress', e => { if (e.key === 'Enter') { if (i.id.startsWith('login')) doLogin(); else createSession(); } });
+    });
+</script>
+</body>
+</html>

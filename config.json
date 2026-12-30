@@ -1,0 +1,23 @@
+{
+  "botName": "DeadlyDev MD Bot",
+  "author": "Kashif Raza",
+  "language": "english",
+  "allowinbox": true,
+  "adminonly": false,
+  "autocreatedb": true,
+  "developermode": false,
+  "devbot": "61565277445529",
+  "operators": [],
+  "autorestart": {
+    "status": true,
+    "time": 180
+  },
+  "approvedgroups": [],
+  "disabledcmds": [],
+  "disabledevnts": [],
+  "database": {
+    "sqlite": {
+      "storage": "botdata/deadlydev.sqlite"
+    }
+  }
+}
