@@ -10,7 +10,8 @@ function isGroup(jid) {
 }
 
 function getBody(msg) {
-    const m = msg.message;
+    let m = msg.message;
+    m = m?.ephemeralMessage?.message || m?.viewOnceMessage?.message || m?.viewOnceMessageV2?.message || m?.deviceSentMessage?.message || m;
     if (!m) return '';
     return (
         m.conversation ||
