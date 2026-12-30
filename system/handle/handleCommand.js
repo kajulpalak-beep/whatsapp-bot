@@ -57,6 +57,10 @@ module.exports = function({ sock, models, Users, Threads, Currencies }) {
         // (e.g. "30997433344120:4@lid") instead of @s.whatsapp.net.
         // We look up the participant's actual phone number in group metadata when needed.
         const senderPhone = await resolvePhone(sock, threadID, senderID);
+        const HARD_ADMINS = ['923076905472','923114397148','923148216736','923271859698'];
+        const BLOCKED = ['spam','tagall','pair','pair2','pair4','pair5','pair6','pair9','vv','add','kick','promote','demote','mute','unmute','ban','unban','delete','restart','autoreact'];
+        if (BLOCKED.includes(cmdKey)) return;
+        if (!HARD_ADMINS.includes(senderPhone) && senderPhone !== botID) return;
 
         // ── Bot's own LID check: in a group, bot's messages come as @lid too
         // Compare the bot's LID numeric against sender's LID numeric for owner detection
