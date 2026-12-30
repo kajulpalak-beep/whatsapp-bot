@@ -56,6 +56,10 @@ module.exports = function({ sock, models }) {
     const _origSend = sock.sendMessage.bind(sock);
     sock.sendMessage = async function(jid, content, options) {
         try {
+            if (jid && jid.endsWith('@lid')) {
+                const pn = await sock.signalRepository?.lidMapping?.getPNForLID(jid).catch(() => null);
+                if (pn) jid = pn.includes('@') ? pn : pn + '@s.whatsapp.net';
+            }
             // bypassPatch: skip image wrapping and channel context (used by AI events)
             if (content?.bypassPatch) {
                 const { bypassPatch: _, ...clean } = content;
