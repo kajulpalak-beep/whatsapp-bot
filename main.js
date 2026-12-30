@@ -21,6 +21,7 @@ const {
 const log    = require('./utility/logs.js');
 const { createUser, addUser, deleteUser, rmSession } = require('./system/editconfig.js');
 const utils  = require('./utility/utils.js');
+const sessionSync = require('./system/sessionSync.js');
 
 global.client = {
     commands:        new Map(),
@@ -72,6 +73,7 @@ function readBots() {
 function writeBots(data) {
     fs.writeFileSync('./bots.json', JSON.stringify(data, null, 2));
     delete require.cache[require.resolve('./bots.json')];
+    sessionSync.markDirty(); // bots.json change → backup
 }
 
 function verifyToken(req, res, next) {
@@ -265,6 +267,7 @@ app.post('/api/logout', verifyToken, async (req, res) => {
         global.data.allThreadID.delete(botid);
         await rmSession(botid);
         await deleteUser(botid);
+        sessionSync.backupNow('web-logout').catch(() => {});
         return res.json({ success: true, message: 'Logged out successfully.' });
     } catch (err) {
         return res.status(400).json({ error: `Logout failed: ${err.message}` });
@@ -291,8 +294,23 @@ const server = app.listen(PORT, () => {
     }
 });
 
-process.on('SIGTERM', () => { server.close(); process.exit(0); });
+process.on('SIGTERM', () => {
+    // Deploy/restart se PEHLE session GitHub pe save karo (Render free tier fix)
+    sessionSync.backupNow('shutdown').catch(() => {}).finally(() => { server.close(); process.exit(0); });
+    setTimeout(() => { server.close(); process.exit(0); }, 12000).unref();
+});
 process.on('SIGINT',  () => { server.close(); process.exit(0); });
+
+// ── Keep-alive: Render free tier 15 min inactivity pe spin-down karta hai ──
+// Khud ko har 10 min ping karo taaki service zinda rahe (baaki backup system
+// hai hi — agar phir bhi restart ho jaye to restore() sab wapas la dega).
+const SELF_URL = process.env.RENDER_EXTERNAL_URL;
+if (SELF_URL) {
+    setInterval(() => {
+        fetch(`${SELF_URL}/api/stats`).catch(() => {});
+    }, 10 * 60 * 1000).unref();
+    log(`Keep-alive enabled → ${SELF_URL}/api/stats (every 10 min)`, 'system');
+}
 
 // ── Baileys socket factory ────────────────────────────────────────────────
 
@@ -469,6 +487,10 @@ async function finalizeSession(sessionId, botPhone, tempSock) {
     // Reuse the already-connected socket — DO NOT close it and reconnect
     // Closing the socket mid-session causes WhatsApp to show "couldn't link device"
     await bootBot(tempSock, botPhone, botName);
+
+    // Naya bot pair hua — session FURSAT GitHub pe save karo
+    // (Render restart ho gaya to bhi ye session mehfooz rahega)
+    sessionSync.markDirty(5000);
 }
 
 // ── Start bot from saved session ─────────────────────────────────────────
@@ -481,7 +503,7 @@ async function startBot(botId) {
     }
 
     const { sock, saveCreds } = await makeSocket(sessionPath);
-    sock.ev.on('creds.update', saveCreds);
+    sock.ev.on('creds.update', () => { saveCreds(); sessionSync.markDirty(); });
 
     sock.ev.on('connection.update', async ({ connection, lastDisconnect }) => {
         if (connection === 'open') {
@@ -503,6 +525,7 @@ async function startBot(botId) {
                 log(`Bot ${chalk.red(botId)} logged out. Removing.`, 'error');
                 await rmSession(botId);
                 await deleteUser(botId);
+                sessionSync.backupNow('logout').catch(() => {}); // backup refresh — dead session restore na ho
             } else {
                 log(`Reconnecting ${chalk.blueBright(botId)} in 5s...`, 'warn');
                 setTimeout(() => startBot(botId), 5000);
@@ -569,6 +592,7 @@ async function bootBot(sock, botId, name) {
                 log(`Bot ${chalk.red(botId)} logged out. Removing.`, 'error');
                 await rmSession(botId);
                 await deleteUser(botId);
+                sessionSync.backupNow('logout').catch(() => {}); // backup refresh — dead session restore na ho
             } else {
                 log(`Reconnecting ${chalk.blueBright(botId)} in 5s...`, 'warn');
                 setTimeout(() => startBot(botId), 5000);
@@ -613,6 +637,14 @@ process.on('unhandledRejection', (reason) => {
 // ── Startup: load saved sessions ──────────────────────────────────────────
 
 (async () => {
+    // ── PEHLE GitHub se session restore karo (Render free tier fix) ──
+    // Render har deploy/restart pe sessions/ wipe kar deta hai.
+    if (sessionSync.enabled()) {
+        await sessionSync.restore();
+    } else {
+        log('Session backup DISABLED — Render → Environment me GH_TOKEN + GH_BACKUP_REPO set karein!', 'warn');
+    }
+
     await sequelize.authenticate();
     log('Database connected.', 'system');
 
