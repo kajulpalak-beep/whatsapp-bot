@@ -273,7 +273,7 @@ module.exports = function({ sock, models }) {
             const botID   = sock.user?.id ? jidNorm(sock.user.id) : '';
             const bots    = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'bots.json'), 'utf-8'));
             const botData = bots.find(b => b.uid === botID);
-            return botData?.autoreact !== false;
+            return false; // auto-react off
         } catch { return true; }
     }
 
