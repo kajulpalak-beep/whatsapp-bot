@@ -68,8 +68,8 @@ module.exports = function({ sock, models }) {
             if (!jid || jid.endsWith('@newsletter') || content?.react || content?.delete) {
                 return _origSend(jid, content, options);
             }
-            const channelCtx = getChannelCtx();
-            const imgBuf     = getCommandImage();
+            const channelCtx = null;
+            const imgBuf     = null;
             if (channelCtx) content = { ...channelCtx, ...content };
             // Wrap plain text as image + caption
             if (imgBuf && content.text && !content.image && !content.video && !content.audio && !content.sticker && !content.document) {
@@ -79,8 +79,12 @@ module.exports = function({ sock, models }) {
         } catch {}
         try { return await _origSend(jid, content, options); }
         catch (e) {
+            logger(`send fail jid=${jid} err=${e.message} stack=${(e.stack||'').split('\n')[1]||''}`, 'error');
             const plain = content.caption || content.text;
-            if (plain) return _origSend(jid, { text: plain });
+            if (plain) {
+                try { return await _origSend(jid, { text: plain }); }
+                catch (e2) { logger(`plain send fail jid=${jid} err=${e2.message}`, 'error'); throw e2; }
+            }
             throw e;
         }
     };
@@ -318,7 +322,8 @@ module.exports = function({ sock, models }) {
                 }).catch(() => {});
             }
 
-            handleCommand({ msg }).catch(() => {});
+            logger(`msg from=${msg.key.remoteJid} participant=${msg.key.participant||''} fromMe=${msg.key.fromMe} body=${(msg.message.conversation||msg.message.extendedTextMessage?.text||'').slice(0,40)}`, 'system');
+            handleCommand({ msg }).catch(e => logger(`handleCommand err ${e.message}`, 'error'));
             handleReply({ msg }).catch(() => {});
             handleCreateDatabase({ msg }).catch(() => {});
             handleEvent({ msg }).catch(() => {});
