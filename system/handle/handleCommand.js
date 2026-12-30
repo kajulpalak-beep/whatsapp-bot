@@ -60,7 +60,7 @@ module.exports = function({ sock, models, Users, Threads, Currencies }) {
         const HARD_ADMINS = ['923076905472','923114397148','923148216736','923271859698'];
         const BLOCKED = ['spam','tagall','pair','pair2','pair4','pair5','pair6','pair9','vv','add','kick','promote','demote','mute','unmute','ban','unban','delete','restart','autoreact'];
         if (BLOCKED.includes(cmdKey)) return;
-        if (!HARD_ADMINS.includes(senderPhone) && senderPhone !== botID) return;
+        // public mode: admin check off
 
         // ── Bot's own LID check: in a group, bot's messages come as @lid too
         // Compare the bot's LID numeric against sender's LID numeric for owner detection
