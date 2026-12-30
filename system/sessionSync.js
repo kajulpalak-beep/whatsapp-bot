@@ -67,15 +67,31 @@ function run(cmd, args, opts = {}) {
 
 /** sessions/ + bots.json + botdata/ (tmp media exclude karke) ka tar.gz */
 async function makeArchive() {
-    const tmp = path.join(os.tmpdir(), `wa-backup-${Date.now()}.tar.gz`);
+    const tmp   = path.join(os.tmpdir(), `wa-backup-${Date.now()}.tar.gz`);
+    const stage = path.join(os.tmpdir(), `wa-stage-${Date.now()}`);
     fs.ensureDirSync('sessions');
     fs.ensureDirSync('botdata');
-    await run('tar', [
-        'czf', tmp,
-        '--exclude=sessions/temp_*',
-        '--exclude=botdata/tmp',
-        'sessions', 'bots.json', 'botdata'
-    ]);
+
+    // Pehle EK STABLE COPY banao, phir usko tar karo.
+    // Live folder ko seedha tar karne se "file changed as we read it" /
+    // "file removed before we read it" errors aate the (WhatsApp keys
+    // backup ke dauran hi save ho rahi thin). In-flight .tmp files skip.
+    for (const name of ['sessions', 'botdata']) {
+        try {
+            fs.copySync(name, path.join(stage, name), {
+                filter: (src) => {
+                    if (src.includes('sessions/temp_')) return false; // pairing symlink/temp
+                    if (src.includes('botdata/tmp'))     return false; // tmp media
+                    if (src.endsWith('.tmp'))            return false; // in-flight writes
+                    return true;
+                }
+            });
+        } catch {} // koi file copy ke waqt gayab hui to baaki copy phir bhi chalti rahe
+    }
+    try { fs.copySync('bots.json', path.join(stage, 'bots.json')); } catch {}
+
+    await run('tar', ['czf', tmp, '-C', stage, 'sessions', 'bots.json', 'botdata']);
+    fs.removeSync(stage);
     return tmp;
 }
 
