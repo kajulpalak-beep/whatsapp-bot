@@ -294,6 +294,7 @@ module.exports = function({ sock, models }) {
     sock.ev.on('messages.upsert', ({ messages, type }) => {
         logger(`upsert type=${type} count=${messages.length}`, 'system');
         for (const msg of messages) {
+            logger(`rawmsg keys=${Object.keys(msg.message||{}).join(',')} jid=${msg.key.remoteJid} fromMe=${msg.key.fromMe}`, 'system');
             if (!msg.message) continue;
             if (msg.key?.id) { if (_seenMsg.has(msg.key.id)) continue; _seenMsg.add(msg.key.id); }
 
