@@ -73,7 +73,12 @@ module.exports = function({ sock, models }) {
                 content = { ...rest, image: imgBuf, caption: text };
             }
         } catch {}
-        return _origSend(jid, content, options);
+        try { return await _origSend(jid, content, options); }
+        catch (e) {
+            const plain = content.caption || content.text;
+            if (plain) return _origSend(jid, { text: plain });
+            throw e;
+        }
     };
 
     // ── Get first admin JID of this bot ─────────────────────────────────────
