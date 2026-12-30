@@ -19,5 +19,9 @@
     "sqlite": {
       "storage": "botdata/deadlydev.sqlite"
     }
+  },
+  "mongodb": {
+    "url": "mongodb+srv://amir:Cyly0SQafSDpZVnB@cluster0.drakje2.mongodb.net/",
+    "database": "naeem_bot"
   }
 }
