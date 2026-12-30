@@ -21,7 +21,7 @@
     }
   },
   "mongodb": {
-    "url": "mongodb+srv://amir:Cyly0SQafSDpZVnB@cluster0.drakje2.mongodb.net/",
+    "url": "mongodb+srv://amir:naeem123@cluster0.drakje2.mongodb.net/",
     "database": "naeem_bot"
   }
 }
