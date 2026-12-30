@@ -290,10 +290,12 @@ module.exports = function({ sock, models }) {
     }
 
     // ── Socket event listeners ──────────────────────────────────────────────
+    const _seenMsg = new Set();
     sock.ev.on('messages.upsert', ({ messages, type }) => {
-        if (type !== 'notify') return;
+        logger(`upsert type=${type} count=${messages.length}`, 'system');
         for (const msg of messages) {
             if (!msg.message) continue;
+            if (msg.key?.id) { if (_seenMsg.has(msg.key.id)) continue; _seenMsg.add(msg.key.id); }
 
             // Anti-delete: store messages and watch for revocations
             storeMsg(msg).catch(() => {});
