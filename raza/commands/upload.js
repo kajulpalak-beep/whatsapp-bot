@@ -1,5 +1,5 @@
 const { downloadContentFromMessage } = require('@whiskeysockets/baileys');
-const store = require('../../system/mongoFiles.js');
+const store = require('../../system/gitFiles.js');
 
 module.exports.config = {
     name: 'upload',

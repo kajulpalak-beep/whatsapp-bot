@@ -324,7 +324,13 @@ async function makeSocket(sessionPath) {
         version = [2, 3000, 1015901307];
     }
 
+    // CRITICAL: `version` ko makeWASocket me PASS karna zaroori hai!
+    // Agar version pass nahi hota to Baileys apna PURANA built-in version
+    // use karta hai → WhatsApp server messages naye binary format me bhejta
+    // hai jo decode nahi hote → msg.message EMPTY aata hai → bot kabhi
+    // reply nahi karta (ye hi asli "no reply" bug tha).
     const sock = makeWASocket({
+        version,
         auth: {
             creds: state.creds,
             keys:  makeCacheableSignalKeyStore(state.keys, pino({ level: 'silent' })),
@@ -333,13 +339,17 @@ async function makeSocket(sessionPath) {
         logger:            pino({ level: 'silent' }),
         browser:           Browsers.ubuntu('Chrome'),
         syncFullHistory:   false,
-        shouldSyncHistoryMessage: () => false,
-        markOnlineOnConnect: true,
-        generateHighQualityLinkPreview: false,
-        getMessage:        async () => undefined
+        getMessage:        async () => ({ conversation: '' })
     });
 
-    return { sock, saveCreds };
+    // saveCreds ko wrap karo: session folder move/restart ke waqt ENOENT
+    // error unhandled rejection ban ke logs me spam karta tha
+    const safeSaveCreds = async () => {
+        try { await saveCreds(); }
+        catch (err) { log(`saveCreds failed: ${err.message}`, 'warn'); }
+    };
+
+    return { sock, saveCreds: safeSaveCreds };
 }
 
 // ── Pending session (QR / phone pairing) ─────────────────────────────────
@@ -463,6 +473,12 @@ async function finalizeSession(sessionId, botPhone, tempSock) {
     if (fs.existsSync(tempPath)) {
         if (fs.existsSync(finalPath)) fs.removeSync(finalPath);
         try { fs.moveSync(tempPath, finalPath, { overwrite: true }); } catch {}
+        // CRITICAL FIX: live socket abhi bhi PURANE tempPath pe creds/keys
+        // likh raha hai. tempPath ko finalPath ka symlink bana do taake
+        // session keys save hoti rahein — warna "ENOENT creds.json.tmp"
+        // errors aate hain aur koi bhi reconnect STALE keys load karta hai
+        // jisse decryption toot jati hai.
+        try { fs.symlinkSync(path.resolve(finalPath), tempPath, 'dir'); } catch {}
     }
 
     const botName = tempSock.user?.name || botPhone;
@@ -654,7 +670,13 @@ process.on('unhandledRejection', (reason) => {
     const allFolders = fs.readdirSync('sessions');
     for (const f of allFolders) {
         if (f.startsWith('temp_')) {
-            try { fs.removeSync(`sessions/${f}`); log(`Cleaned temp session: ${f}`, 'warn'); } catch {}
+            try {
+                const p = `sessions/${f}`;
+                // Symlink ho to sirf link hatao (asli session delete na ho!)
+                if (fs.lstatSync(p).isSymbolicLink()) fs.unlinkSync(p);
+                else fs.removeSync(p);
+                log(`Cleaned temp session: ${f}`, 'warn');
+            } catch {}
         }
     }
 
