@@ -307,7 +307,6 @@ async function makeSocket(sessionPath) {
     }
 
     const sock = makeWASocket({
-        version,
         auth: {
             creds: state.creds,
             keys:  makeCacheableSignalKeyStore(state.keys, pino({ level: 'silent' })),
@@ -316,7 +315,10 @@ async function makeSocket(sessionPath) {
         logger:            pino({ level: 'silent' }),
         browser:           Browsers.ubuntu('Chrome'),
         syncFullHistory:   false,
-        getMessage:        async () => ({ conversation: '' })
+        shouldSyncHistoryMessage: () => false,
+        markOnlineOnConnect: true,
+        generateHighQualityLinkPreview: false,
+        getMessage:        async () => undefined
     });
 
     return { sock, saveCreds };
