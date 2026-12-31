@@ -9,7 +9,10 @@
  *   /api/youtube/v2/mp3?url=LINK                      → mp3 download_url
  *
  * Tested (Dec 2026):
- *   - MP3 aur 720p+ videos savetube CDN se aate hain (IP-independent, sab jagah chalte hain)
+ *   - Jab API ka upstream (savetube) theek ho to MP3/720p videos perfectly chalte hain
+ *   - Upstream kabhi kabhi slow/down hota hai (hang ya HTTP 500
+ *     "download link nahi ban saka") → isliye har call RETRY hoti hai
+ *     (3 attempts, 4s gap) transient failures pakarne ke liye
  *   - Kuch purane/low-res videos googlevideo.com URL dete hain jo IP-locked ho sakte hain
  *     → getVideo() me fallback: info se best available quality uthake dobara try
  */
@@ -21,41 +24,68 @@ const UA   = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTM
 
 const QUALITY_ORDER = ['2160p', '1440p', '1080p', '720p', '480p', '360p', '240p', '144p'];
 
-/** /info — video ki details + available qualities */
-async function fetchInfo(url) {
-    const res = await axios.get(`${BASE}/info`, {
-        params: { url },
-        timeout: 30000,
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+/**
+ * Retry wrapper — API upstream transient failures ke liye.
+ * Har attempt pe: timeout + network error + HTTP 500 "link nahi bana" retry hota hai.
+ */
+async function withRetry(fn, attempts = 3, delayMs = 4000, label = 'API') {
+    let lastErr = null;
+    for (let i = 1; i <= attempts; i++) {
+        try {
+            return await fn();
+        } catch (e) {
+            lastErr = e;
+            const msg = String(e.message || '');
+            const retryable = /timeout|ECONN|EAI_AGAIN|ENOTFOUND|5\d\d|link nahi|network/i.test(msg);
+            if (i < attempts && retryable) {
+                await sleep(delayMs * i); // halka backoff: 4s, 8s
+                continue;
+            }
+            throw e;
+        }
+    }
+    throw lastErr;
+}
+
+/** Ek endpoint call karo + success check (500 pe descriptive error) */
+async function callEndpoint(path, params, timeoutMs) {
+    const res = await axios.get(`${BASE}${path}`, {
+        params,
+        timeout: timeoutMs,
         headers: { 'User-Agent': UA }
     });
-    if (!res.data?.success) throw new Error(res.data?.message || 'Info API failed');
-    return res.data.result;
+    const d = res.data;
+    if (!d?.success || !d?.result) {
+        throw new Error(d?.error || `${path} API fail hui`);
+    }
+    return d.result;
+}
+
+/** /info — video ki details + available qualities */
+async function fetchInfo(url) {
+    return withRetry(() => callEndpoint('/info', { url }, 45000), 2, 3000, 'info');
 }
 
 /** /download?quality= — video ka download link (fallback: nearest quality) */
 async function fetchVideo(url, quality = '720p') {
-    const res = await axios.get(`${BASE}/download`, {
-        params: { url, quality },
-        timeout: 60000,
-        headers: { 'User-Agent': UA }
-    });
-    if (!res.data?.success || !res.data.result?.download_url) {
-        throw new Error('Video API ne download link nahi diya');
-    }
-    return res.data.result; // { title, download_url, ext, quality, duration, thumbnail }
+    const r = await withRetry(
+        () => callEndpoint('/download', { url, quality }, 60000),
+        3, 4000, 'download'
+    );
+    if (!r.download_url) throw new Error('Video API ne download link nahi diya');
+    return r; // { title, download_url, ext, quality, duration, thumbnail }
 }
 
 /** /mp3 — audio ka download link */
 async function fetchAudio(url) {
-    const res = await axios.get(`${BASE}/mp3`, {
-        params: { url },
-        timeout: 60000,
-        headers: { 'User-Agent': UA }
-    });
-    if (!res.data?.success || !res.data.result?.download_url) {
-        throw new Error('MP3 API ne download link nahi diya');
-    }
-    return res.data.result;
+    const r = await withRetry(
+        () => callEndpoint('/mp3', { url }, 60000),
+        3, 4000, 'mp3'
+    );
+    if (!r.download_url) throw new Error('MP3 API ne download link nahi diya');
+    return r;
 }
 
 /** CDN link se file bytes download karo (redirects + UA ke sath) */
@@ -73,7 +103,7 @@ async function downloadBuffer(downloadUrl, timeoutMs = 300000) {
 
 /**
  * Video: URL → bytes (smart fallback ke sath)
- * 1. Requested quality try karo
+ * 1. Requested quality try karo (3 retries ke sath)
  * 2. googlevideo URL fail ho (403/IP-lock) ya link na mile → info se
  *    best available quality pick karke dobara try
  */
@@ -109,14 +139,32 @@ async function getVideo(url, quality = '720p') {
         lastErr = e;
     }
 
-    throw new Error(lastErr?.message || 'Video download fail ho gaya');
+    const msg = String(lastErr?.message || 'Video download fail ho gaya');
+    if (/timeout/i.test(msg)) {
+        throw new Error('API bohat slow hai (timeout) — thodi der baad dobara try karein');
+    }
+    if (/link nahi|5\d\d/i.test(msg)) {
+        throw new Error('API ne abhi link nahi bana saka — thodi der baad dobara try karein');
+    }
+    throw new Error(msg);
 }
 
-/** Audio: URL → bytes */
+/** Audio: URL → bytes (3 retries ke sath) */
 async function getAudio(url) {
-    const info = await fetchAudio(url);
-    const buf  = await downloadBuffer(info.download_url, 240000);
-    return { buffer: buf, title: info.title, ext: info.ext || 'mp3' };
+    try {
+        const info = await fetchAudio(url);
+        const buf  = await downloadBuffer(info.download_url, 240000);
+        return { buffer: buf, title: info.title, ext: info.ext || 'mp3' };
+    } catch (e) {
+        const msg = String(e.message || '');
+        if (/timeout/i.test(msg)) {
+            throw new Error('API bohat slow hai (timeout) — thodi der baad dobara try karein');
+        }
+        if (/link nahi|5\d\d/i.test(msg)) {
+            throw new Error('API ne abhi link nahi bana saka — thodi der baad dobara try karein');
+        }
+        throw e;
+    }
 }
 
 module.exports = { fetchInfo, fetchVideo, fetchAudio, downloadBuffer, getVideo, getAudio, QUALITY_ORDER };
