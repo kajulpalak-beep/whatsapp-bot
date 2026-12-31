@@ -7,9 +7,12 @@ const BORDER    = '█▬▬ஜ۩۞۩ஜ▬▬▬█';
 const BOX       = '█▬▬▬▬▬▬▬▬▬▬▬▬█';
 const CACHE_DIR = path.join(process.cwd(), 'cache');
 
+// WhatsApp video ~64MB limit — isse bari file document ban ke jati hai
+const VIDEO_LIMIT = 60 * 1024 * 1024;
+
 module.exports.config = {
     name: 'video',
-    version: '4.0',
+    version: '5.0',
     permission: 0,
     category: 'Media',
     cooldowns: 15,
@@ -57,26 +60,38 @@ module.exports.run = async function({ sock, msg, args }) {
         }
     }
 
-    fs.ensureDirSync(CACHE_DIR);
+    await fs.ensureDir(CACHE_DIR);
     const filePath = path.join(CACHE_DIR, `video_${Date.now()}.mp4`);
 
     try {
-        // ── Mtx API v2 se video (smart quality fallback ke sath) ──
-        const { buffer, title: apiTitle, quality: gotQuality } = await ytApi.getVideo(ytUrl, quality);
+        // ── STREAMING download (RAM-safe — bot freeze/OOM fix) ──
+        const { title: apiTitle, quality: gotQuality } = await ytApi.getVideoToFile(ytUrl, filePath, quality);
         if (apiTitle) title = apiTitle;
 
-        fs.writeFileSync(filePath, buffer);
+        const size = (await fs.stat(filePath)).size;
 
-        await sock.sendMessage(jid, {
-            video: fs.readFileSync(filePath),
-            mimetype: 'video/mp4',
-            caption: `${BORDER}\n\n${BOX}\n█  🎬 ${title}  █\n█  📹 ${gotQuality || quality}  █\n${BOX}`
-        }, { quoted: msg });
+        if (size > VIDEO_LIMIT) {
+            // Bari file — document ke tor pe bhejo (video preview ki jagah)
+            await sock.sendMessage(jid, {
+                document: { url: filePath },
+                fileName: `${title}.mp4`,
+                mimetype: 'video/mp4',
+                caption: `${BORDER}\n\n${BOX}\n█  🎬 ${title}  █\n█  📹 ${gotQuality || quality}  █\n${BOX}`
+            }, { quoted: msg });
+        } else {
+            // { url: filePath } — Baileys khud file stream karta hai,
+            // humara readFileSync (event loop blocker) kahin nahi hai
+            await sock.sendMessage(jid, {
+                video: { url: filePath },
+                mimetype: 'video/mp4',
+                caption: `${BORDER}\n\n${BOX}\n█  🎬 ${title}  █\n█  📹 ${gotQuality || quality}  █\n${BOX}`
+            }, { quoted: msg });
+        }
 
-        try { fs.unlinkSync(filePath); } catch {}
+        try { await fs.unlink(filePath); } catch {}
 
     } catch (e) {
-        try { if (fs.existsSync(filePath)) fs.unlinkSync(filePath); } catch {}
+        try { if (await fs.pathExists(filePath)) await fs.unlink(filePath); } catch {}
         console.log('[Video error]', e.message);
         return sock.sendMessage(jid, {
             text: `${BORDER}\n\n${BOX}\n█  ❌ Download failed: ${e.message}  █\n${BOX}`

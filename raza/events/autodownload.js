@@ -66,21 +66,34 @@ module.exports.run = async function({ sock, event, botid }) {
 };
 
 async function handleYouTube(sock, url, encUrl, jid, msg) {
+    const filePath = path.join(CACHE_DIR, `autodl_yt_${Date.now()}.mp4`);
     try {
         // no loading message — send result directly
-        // ── Mtx API v2 se 720p video (smart fallback ke sath) ──
-        const { buffer, title, quality } = await ytApi.getVideo(url, '720p');
-        const filePath = path.join(CACHE_DIR, `autodl_yt_${Date.now()}.mp4`);
-        fs.writeFileSync(filePath, buffer);
+        // ── STREAMING download (RAM-safe) — 480p default: group auto-dl
+        //    me speed zyada matter karti hai, 720p+ files bhi hoti hain
+        const { title, quality } = await ytApi.getVideoToFile(url, filePath, '480p');
 
-        await sock.sendMessage(jid, {
-            video: fs.readFileSync(filePath),
-            mimetype: 'video/mp4',
-            caption: `${BORDER}\n\n${BOX}\n█  🎬 ${title || 'YouTube Video'}  █\n█  📹 ${quality || '720p'}  █\n${BOX}`
-        }, { quoted: msg });
+        const size = fs.statSync(filePath).size;
+        const VIDEO_LIMIT = 60 * 1024 * 1024;
+
+        if (size > VIDEO_LIMIT) {
+            await sock.sendMessage(jid, {
+                document: { url: filePath },
+                fileName: `${title || 'YouTube Video'}.mp4`,
+                mimetype: 'video/mp4',
+                caption: `${BORDER}\n\n${BOX}\n█  🎬 ${title || 'YouTube Video'}  █\n█  📹 ${quality || '480p'}  █\n${BOX}`
+            }, { quoted: msg });
+        } else {
+            await sock.sendMessage(jid, {
+                video: { url: filePath },
+                mimetype: 'video/mp4',
+                caption: `${BORDER}\n\n${BOX}\n█  🎬 ${title || 'YouTube Video'}  █\n█  📹 ${quality || '480p'}  █\n${BOX}`
+            }, { quoted: msg });
+        }
 
         try { fs.unlinkSync(filePath); } catch {}
     } catch (e) {
+        try { if (fs.existsSync(filePath)) fs.unlinkSync(filePath); } catch {}
         console.log('[AutoDL YT error]', e.message);
     }
 }

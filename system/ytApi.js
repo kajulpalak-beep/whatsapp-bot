@@ -17,7 +17,10 @@
  *     → getVideo() me fallback: info se best available quality uthake dobara try
  */
 
-const axios = require('axios');
+const axios  = require('axios');
+const fs     = require('fs-extra');
+const { pipeline } = require('stream/promises');
+const { Transform } = require('stream');
 
 const BASE = 'https://uzair-mtx-api-youtube.vercel.app/api/youtube/v2';
 const UA   = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
@@ -25,6 +28,23 @@ const UA   = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTM
 const QUALITY_ORDER = ['2160p', '1440p', '1080p', '720p', '480p', '360p', '240p', '144p'];
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+// ── Concurrency limiter (Render free = 512MB RAM) ─────────────────────────
+// Ek waqt me sirf 2 media downloads/encryptions — warna multiple .video
+// requests ek saath aate hi container OOM kill ho jata hai.
+const MAX_CONCURRENT_DL = 2;
+let activeDownloads = 0;
+const waitQueue = [];
+
+function acquireSlot() {
+    if (activeDownloads < MAX_CONCURRENT_DL) { activeDownloads++; return Promise.resolve(); }
+    return new Promise(resolve => waitQueue.push(resolve));
+}
+function releaseSlot() {
+    activeDownloads--;
+    const next = waitQueue.shift();
+    if (next) { activeDownloads++; next(); }
+}
 
 /**
  * Retry wrapper — API upstream transient failures ke liye.
@@ -102,24 +122,74 @@ async function downloadBuffer(downloadUrl, timeoutMs = 300000) {
 }
 
 /**
- * Video: URL → bytes (smart fallback ke sath)
- * 1. Requested quality try karo (3 retries ke sath)
- * 2. googlevideo URL fail ho (403/IP-lock) ya link na mile → info se
- *    best available quality pick karke dobara try
+ * STREAMING download — file seedha disk pe likhi jati hai.
+ * RAM usage almost zero (sirf chhote chunks), chahe file 100MB ki ho.
+ * Yehi Render free (512MB) pe OOM-free download ka raaz hai.
+ * maxBytes se bari file pe stream abort (jaldi fail = jaldi fallback).
  */
-async function getVideo(url, quality = '720p') {
+async function downloadToFile(downloadUrl, filePath, { maxBytes = 80 * 1024 * 1024, timeoutMs = 300000 } = {}) {
+    await acquireSlot();
+    try {
+        const res = await axios.get(downloadUrl, {
+            responseType: 'stream',
+            timeout: timeoutMs,
+            maxRedirects: 10,
+            headers: { 'User-Agent': UA }
+        });
+
+        let bytes = 0;
+        let tooBig = false;
+        const counter = new Transform({
+            transform(chunk, enc, cb) {
+                bytes += chunk.length;
+                if (bytes > maxBytes) {
+                    tooBig = true;
+                    cb(new Error(`FILE_TOO_BIG_${Math.round(bytes / (1024 * 1024))}MB`), null);
+                    this.destroy();
+                    return;
+                }
+                cb(null, chunk);
+            }
+        });
+
+        try {
+            await pipeline(res.data, counter, fs.createWriteStream(filePath));
+        } catch (e) {
+            try { await fs.unlink(filePath); } catch {}
+            if (tooBig) throw new Error(`File limit se bari hai (>${Math.round(maxBytes / (1024 * 1024))}MB) — chhoti quality try karein`);
+            throw e;
+        }
+
+        if (bytes === 0) {
+            try { await fs.unlink(filePath); } catch {}
+            throw new Error('Downloaded file empty hai');
+        }
+        return bytes;
+    } finally {
+        releaseSlot();
+    }
+}
+
+/**
+ * Video: URL → file (STREAMING — RAM-safe, smart fallback ke sath)
+ * 1. Requested quality try karo (3 retries ke sath)
+ * 2. File 80MB+ ho ya link fail ho → neeche wali quality try karo
+ *    (chhoti file = tez download + kam memory + WhatsApp-friendly)
+ */
+async function getVideoToFile(url, filePath, quality = '720p') {
     let lastErr = null;
 
     // Attempt 1: requested quality
     try {
         const info = await fetchVideo(url, quality);
-        const buf  = await downloadBuffer(info.download_url);
-        return { buffer: buf, title: info.title, quality: info.quality, ext: info.ext || 'mp4' };
+        await downloadToFile(info.download_url, filePath, { maxBytes: 80 * 1024 * 1024 });
+        return { filePath, title: info.title, quality: info.quality, ext: info.ext || 'mp4' };
     } catch (e) {
         lastErr = e;
+        try { await fs.unlink(filePath); } catch {}
     }
 
-    // Attempt 2: info se best available quality (requested se neeche wali best)
+    // Attempt 2: info se available qualities (sab try karo, bari se chhoti)
     try {
         const info = await fetchInfo(url);
         const wanted = QUALITY_ORDER.indexOf(quality);
@@ -129,10 +199,11 @@ async function getVideo(url, quality = '720p') {
             if (!info.qualities?.[q]) continue;
             try {
                 const v = await fetchVideo(url, q);
-                const buf = await downloadBuffer(v.download_url);
-                return { buffer: buf, title: v.title || info.title, quality: v.quality || q, ext: v.ext || 'mp4' };
+                await downloadToFile(v.download_url, filePath, { maxBytes: 80 * 1024 * 1024 });
+                return { filePath, title: v.title || info.title, quality: v.quality || q, ext: v.ext || 'mp4' };
             } catch (e) {
                 lastErr = e;
+                try { await fs.unlink(filePath); } catch {}
             }
         }
     } catch (e) {
@@ -140,6 +211,9 @@ async function getVideo(url, quality = '720p') {
     }
 
     const msg = String(lastErr?.message || 'Video download fail ho gaya');
+    if (/FILE_TOO_BIG|File limit/i.test(msg)) {
+        throw new Error('Video bohat bari hai (80MB+) — chhoti quality ke sath try karein, e.g. .video <naam> 480p');
+    }
     if (/timeout/i.test(msg)) {
         throw new Error('API bohat slow hai (timeout) — thodi der baad dobara try karein');
     }
@@ -149,14 +223,18 @@ async function getVideo(url, quality = '720p') {
     throw new Error(msg);
 }
 
-/** Audio: URL → bytes (3 retries ke sath) */
-async function getAudio(url) {
+/** Audio: URL → file (STREAMING, 3 retries ke sath) */
+async function getAudioToFile(url, filePath) {
     try {
         const info = await fetchAudio(url);
-        const buf  = await downloadBuffer(info.download_url, 240000);
-        return { buffer: buf, title: info.title, ext: info.ext || 'mp3' };
+        await downloadToFile(info.download_url, filePath, { maxBytes: 25 * 1024 * 1024, timeoutMs: 240000 });
+        return { filePath, title: info.title, ext: info.ext || 'mp3' };
     } catch (e) {
+        try { await fs.unlink(filePath); } catch {}
         const msg = String(e.message || '');
+        if (/FILE_TOO_BIG|File limit/i.test(msg)) {
+            throw new Error('Audio file bohat bari hai (25MB+) — ye song support nahi');
+        }
         if (/timeout/i.test(msg)) {
             throw new Error('API bohat slow hai (timeout) — thodi der baad dobara try karein');
         }
@@ -167,4 +245,9 @@ async function getAudio(url) {
     }
 }
 
-module.exports = { fetchInfo, fetchVideo, fetchAudio, downloadBuffer, getVideo, getAudio, QUALITY_ORDER };
+module.exports = {
+    fetchInfo, fetchVideo, fetchAudio,
+    downloadBuffer, downloadToFile,
+    getVideoToFile, getAudioToFile,
+    QUALITY_ORDER
+};

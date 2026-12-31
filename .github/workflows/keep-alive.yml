@@ -2,16 +2,19 @@ name: Keep Render Service Awake
 
 # Render free tier service 15 min ki inactivity ke baad SO jati hai.
 # Service ke andar ka self-ping kaam nahi karta (service sote hi pinger
-# bhi ruk jata hai). Isliye GitHub Actions se HAR 10 MINUTE me bahar se
-# ping karte hain — service kabhi sleep me nahi jayegi.
+# bhi ruk jata hai). Isliye GitHub Actions se bahar se ping karte hain.
 #
-# Note: GitHub scheduled workflows 60 din tak repo inactive rahe to
-# khud disable ho jate hain — us case me Actions tab me jaake manual
-# enable kar dena (ya koi bhi commit push kar dena).
+# NOTE: GitHub Actions scheduled runs high-load pe DELAY ho sakte hain
+# (dekhha gaya: */10 cron bhi kabhi kabhi ~hourly hi chalta hai) — isliye
+# multiple cron entries lagayi hain taaki har window me kam se kam ek
+# run ka chance ho. Ye best-effort hai; agar repo 60 din inactive rahe
+# to schedule khud disable ho jata hai (Actions tab me enable kar dena).
 
 on:
   schedule:
-    - cron: '*/10 * * * *'   # har 10 minute
+    - cron: '*/10 * * * *'
+    - cron: '3,13,23,33,43,53 * * * *'
+    - cron: '7,17,27,37,47,57 * * * *'
   workflow_dispatch: {}       # manual run ke liye
 
 jobs:

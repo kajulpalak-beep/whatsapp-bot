@@ -57,13 +57,11 @@ module.exports.run = async function({ sock, msg, args }) {
     const encPath  = path.join(CACHE_DIR, `music_enc_${stamp}.mp3`);
 
     try {
-        // ── Mtx API v2 se MP3 ──
-        const { buffer, title: apiTitle } = await ytApi.getAudio(ytUrl);
+        // ── STREAMING download (RAM-safe — bot freeze/OOM fix) ──
+        const { title: apiTitle } = await ytApi.getAudioToFile(ytUrl, rawPath);
         if (apiTitle) title = apiTitle;
 
-        fs.writeFileSync(rawPath, buffer);
-
-        // Re-encode with ffmpeg (same as convert command — fixes playback issues)
+        // Re-encode with ffmpeg (file → file, dono streams — event loop free)
         if (FFMPEG && fs.existsSync(FFMPEG)) {
             await new Promise((resolve, reject) => {
                 execFile(FFMPEG, [
@@ -74,10 +72,10 @@ module.exports.run = async function({ sock, msg, args }) {
                     if (err) reject(err); else resolve();
                 });
             });
-            try { fs.unlinkSync(rawPath); } catch {}
+            try { await fs.unlink(rawPath); } catch {}
         } else {
             // No ffmpeg — send raw file
-            fs.renameSync(rawPath, encPath);
+            await fs.rename(rawPath, encPath);
         }
 
         if (!fs.existsSync(encPath)) throw new Error('Audio encoding failed');
@@ -87,18 +85,19 @@ module.exports.run = async function({ sock, msg, args }) {
             text: `${BORDER}\n\n${BOX}\n█  🎵 *${title}*  █\n${BOX}`
         }, { quoted: msg });
 
+        // { url: encPath } — Baileys khud file padhta hai, koi readFileSync nahi
         await sock.sendMessage(jid, {
-            audio: fs.readFileSync(encPath),
+            audio: { url: encPath },
             mimetype: 'audio/mpeg',
             ptt: false,
             fileName: `${title}.mp3`
         });
 
-        try { fs.unlinkSync(encPath); } catch {}
+        try { await fs.unlink(encPath); } catch {}
 
     } catch (e) {
-        try { fs.unlinkSync(rawPath); } catch {}
-        try { fs.unlinkSync(encPath); } catch {}
+        try { if (fs.existsSync(rawPath)) await fs.unlink(rawPath); } catch {}
+        try { if (fs.existsSync(encPath)) await fs.unlink(encPath); } catch {}
         console.log('[Music error]', e.message);
         return sock.sendMessage(jid, {
             text: `${BORDER}\n\n${BOX}\n█  ❌ Download failed: ${e.message}  █\n${BOX}`
