@@ -1,21 +1,20 @@
-const axios = require('axios');
 const fs    = require('fs-extra');
 const path  = require('path');
 const yts   = require('yt-search');
+const ytApi = require('../../system/ytApi.js');
 
 const BORDER    = '█▬▬ஜ۩۞۩ஜ▬▬▬█';
 const BOX       = '█▬▬▬▬▬▬▬▬▬▬▬▬█';
 const CACHE_DIR = path.join(process.cwd(), 'cache');
-const API_KEY   = 'raza_vCNgoUaNiWvUXgQAy1qIxtgEpu7L6q6J';
 
 module.exports.config = {
     name: 'video',
-    version: '3.2',
+    version: '4.0',
     permission: 0,
     category: 'Media',
     cooldowns: 15,
     prefix: true,
-    description: 'Download YouTube video. Usage: .video <title or URL>'
+    description: 'Download YouTube video. Usage: .video <title or URL> [144p-2160p]'
 };
 
 module.exports.run = async function({ sock, msg, args }) {
@@ -23,20 +22,34 @@ module.exports.run = async function({ sock, msg, args }) {
 
     if (!args.length) {
         return sock.sendMessage(jid, {
-            text: `${BORDER}\n\n${BOX}\n█  ❌ Usage: .video <title or URL>  █\n${BOX}`
+            text: `${BORDER}\n\n${BOX}\n█  ❌ Usage: .video <title or URL> [quality]  █\n${BOX}`
         }, { quoted: msg });
     }
 
-    let ytUrl = args[0];
-    let title = args.join(' ');
+    // Quality arg detect karo (e.g. ".video song name 1080p")
+    const argsCopy = [...args];
+    let quality = '720p';
+    const last = argsCopy[argsCopy.length - 1]?.toLowerCase();
+    if (last && /^\d{3,4}p$/.test(last)) {
+        quality = last;
+        argsCopy.pop();
+    }
+    if (!argsCopy.length) {
+        return sock.sendMessage(jid, {
+            text: `${BORDER}\n\n${BOX}\n█  ❌ Usage: .video <title or URL> [quality]  █\n${BOX}`
+        }, { quoted: msg });
+    }
+
+    let ytUrl = argsCopy[0];
+    let title = argsCopy.join(' ');
 
     if (!ytUrl.match(/youtu/)) {
         try {
-            const r = await yts(args.join(' '));
+            const r = await yts(argsCopy.join(' '));
             const v = r.videos[0];
             if (!v) throw new Error('No results found');
-            ytUrl = v.url;
-            title = v.title;
+            ytUrl  = v.url;
+            title  = v.title;
         } catch (e) {
             return sock.sendMessage(jid, {
                 text: `${BORDER}\n\n${BOX}\n█  ❌ Video not found: ${e.message}  █\n${BOX}`
@@ -48,31 +61,16 @@ module.exports.run = async function({ sock, msg, args }) {
     const filePath = path.join(CACHE_DIR, `video_${Date.now()}.mp4`);
 
     try {
-        const encUrl = encodeURIComponent(ytUrl);
-        const apiRes = await axios.get(
-            `https://api.kraza.qzz.io/download/ytdl?url=${encUrl}&apikey=${API_KEY}`,
-            { timeout: 30000 }
-        );
+        // ── Mtx API v2 se video (smart quality fallback ke sath) ──
+        const { buffer, title: apiTitle, quality: gotQuality } = await ytApi.getVideo(ytUrl, quality);
+        if (apiTitle) title = apiTitle;
 
-        if (!apiRes.data?.status || !apiRes.data?.result?.mp4) {
-            throw new Error('API did not return a download link');
-        }
-
-        title = apiRes.data.result.title || title;
-        const mp4Url = apiRes.data.result.mp4;
-
-        const dl = await axios.get(mp4Url, {
-            responseType: 'arraybuffer',
-            timeout: 300000,
-            maxRedirects: 10,
-            headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }
-        });
-        fs.writeFileSync(filePath, Buffer.from(dl.data));
+        fs.writeFileSync(filePath, buffer);
 
         await sock.sendMessage(jid, {
             video: fs.readFileSync(filePath),
             mimetype: 'video/mp4',
-            caption: `${BORDER}\n\n${BOX}\n█  🎬 ${title}  █\n${BOX}`
+            caption: `${BORDER}\n\n${BOX}\n█  🎬 ${title}  █\n█  📹 ${gotQuality || quality}  █\n${BOX}`
         }, { quoted: msg });
 
         try { fs.unlinkSync(filePath); } catch {}

@@ -1,9 +1,10 @@
 const axios = require('axios');
 const fs    = require('fs-extra');
 const path  = require('path');
+const ytApi = require('../../system/ytApi.js');
 
 const CACHE_DIR = path.join(process.cwd(), 'cache');
-const API_KEY   = 'raza_vCNgoUaNiWvUXgQAy1qIxtgEpu7L6q6J';
+const API_KEY   = 'raza_vCNgoUaNiWvUXgQAy1qIxtgEpu7L6q6J'; // sirf TikTok ke liye
 const BORDER    = '█▬▬ஜ۩۞۩ஜ▬▬▬█';
 const BOX       = '█▬▬▬▬▬▬▬▬▬▬▬▬█';
 
@@ -67,27 +68,15 @@ module.exports.run = async function({ sock, event, botid }) {
 async function handleYouTube(sock, url, encUrl, jid, msg) {
     try {
         // no loading message — send result directly
-
-        const apiRes = await axios.get(
-            `https://api.kraza.qzz.io/download/ytdl?url=${encUrl}&apikey=${API_KEY}`,
-            { timeout: 30000 }
-        );
-        if (!apiRes.data?.status || !apiRes.data?.result?.mp4) throw new Error('No video URL');
-
-        const title    = apiRes.data.result.title || 'YouTube Video';
-        const mp4Url   = apiRes.data.result.mp4;
+        // ── Mtx API v2 se 720p video (smart fallback ke sath) ──
+        const { buffer, title, quality } = await ytApi.getVideo(url, '720p');
         const filePath = path.join(CACHE_DIR, `autodl_yt_${Date.now()}.mp4`);
-
-        const dl = await axios.get(mp4Url, {
-            responseType: 'arraybuffer', timeout: 300000, maxRedirects: 10,
-            headers: { 'User-Agent': 'Mozilla/5.0' }
-        });
-        fs.writeFileSync(filePath, Buffer.from(dl.data));
+        fs.writeFileSync(filePath, buffer);
 
         await sock.sendMessage(jid, {
             video: fs.readFileSync(filePath),
             mimetype: 'video/mp4',
-            caption: `${BORDER}\n\n${BOX}\n█  🎬 ${title}  █\n${BOX}`
+            caption: `${BORDER}\n\n${BOX}\n█  🎬 ${title || 'YouTube Video'}  █\n█  📹 ${quality || '720p'}  █\n${BOX}`
         }, { quoted: msg });
 
         try { fs.unlinkSync(filePath); } catch {}

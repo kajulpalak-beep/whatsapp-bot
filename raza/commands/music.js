@@ -1,13 +1,12 @@
-const axios = require('axios');
 const fs    = require('fs-extra');
 const path  = require('path');
 const yts   = require('yt-search');
 const { execFile, execSync } = require('child_process');
+const ytApi = require('../../system/ytApi.js');
 
 const BORDER    = '█▬▬ஜ۩۞۩ஜ▬▬▬█';
 const BOX       = '█▬▬▬▬▬▬▬▬▬▬▬▬█';
 const CACHE_DIR = path.join(process.cwd(), 'cache');
-const API_KEY   = 'raza_vCNgoUaNiWvUXgQAy1qIxtgEpu7L6q6J';
 
 let FFMPEG = '';
 try {
@@ -18,7 +17,7 @@ try {
 
 module.exports.config = {
     name: 'music',
-    version: '4.0',
+    version: '5.0',
     permission: 0,
     category: 'Media',
     cooldowns: 15,
@@ -58,26 +57,11 @@ module.exports.run = async function({ sock, msg, args }) {
     const encPath  = path.join(CACHE_DIR, `music_enc_${stamp}.mp3`);
 
     try {
-        const encUrl = encodeURIComponent(ytUrl);
-        const apiRes = await axios.get(
-            `https://api.kraza.qzz.io/download/ytdl?url=${encUrl}&apikey=${API_KEY}`,
-            { timeout: 30000 }
-        );
+        // ── Mtx API v2 se MP3 ──
+        const { buffer, title: apiTitle } = await ytApi.getAudio(ytUrl);
+        if (apiTitle) title = apiTitle;
 
-        if (!apiRes.data?.status || !apiRes.data?.result?.mp3) {
-            throw new Error('API did not return a download link');
-        }
-
-        title = apiRes.data.result.title || title;
-        const mp3Url = apiRes.data.result.mp3;
-
-        const dl = await axios.get(mp3Url, {
-            responseType: 'arraybuffer',
-            timeout: 180000,
-            maxRedirects: 10,
-            headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }
-        });
-        fs.writeFileSync(rawPath, Buffer.from(dl.data));
+        fs.writeFileSync(rawPath, buffer);
 
         // Re-encode with ffmpeg (same as convert command — fixes playback issues)
         if (FFMPEG && fs.existsSync(FFMPEG)) {
