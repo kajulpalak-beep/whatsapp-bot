@@ -431,6 +431,12 @@ async function createPendingSession(sessionId, method, phoneNum, botData) {
 
             if (connection === 'close') {
                 const statusCode = lastDisconnect?.error?.output?.statusCode;
+
+                // FINALIZED session ka close yahan handle NAHI hota — uska
+                // lifecycle handler (attachLifecycle) khud reconnect karta hai.
+                // Yahan dobara connect() karna = duplicate socket = storm.
+                if (sess.finalized) return;
+
                 log(`Pending session closed (code: ${statusCode}, pairingDone: ${sess.pairingRequested})`, 'warn');
 
                 if (statusCode === DisconnectReason.loggedOut || statusCode === 401 || statusCode === 403) {
@@ -463,6 +469,7 @@ async function createPendingSession(sessionId, method, phoneNum, botData) {
 async function finalizeSession(sessionId, botPhone, tempSock) {
     const sess = pendingSessions.get(sessionId);
     if (!sess) return;
+    sess.finalized = true; // is session ka close ab pairing-handler me na aaye (storm fix)
 
     const tempPath  = `sessions/temp_${sessionId}`;
     const finalPath = `sessions/${botPhone}`;
@@ -509,6 +516,75 @@ async function finalizeSession(sessionId, botPhone, tempSock) {
     sessionSync.markDirty(5000);
 }
 
+// ── Reconnect coordination (STORM PREVENTATION) ──────────────────────────
+// Purane code me startBot() + bootBot() dono connection.update handlers
+// lagate the → har disconnect pe 2 reconnects → unke 2-2 handlers →
+// 4, 8, 16 sockets... exponential storm (WhatsApp 428/503/440 conflicts).
+// Ab: har socket pe SIRF EK lifecycle handler (guard ke sath), connecting
+// lock (duplicate startBot skip), aur exponential backoff (5s→10s→20s...60s max).
+const reconnectState = new Map(); // botId -> { connecting, attempts }
+
+function scheduleReconnect(botId) {
+    if (global.client.accounts.has(botId)) {
+        log(`Bot ${botId} pehle se online hai — reconnect skip`, 'warn');
+        return;
+    }
+    const st = reconnectState.get(botId) || { connecting: false, attempts: 0 };
+    st.attempts++;
+    reconnectState.set(botId, st);
+    const delay = Math.min(5000 * Math.pow(2, st.attempts - 1), 60000) + Math.floor(Math.random() * 3000);
+    log(`Reconnecting ${chalk.blueBright(botId)} in ${Math.round(delay / 1000)}s (try ${st.attempts})...`, 'warn');
+    setTimeout(() => startBot(botId).catch(err => log(`Failed to start ${botId}: ${err.message}`, 'error')), delay);
+}
+
+function handleDisconnect(sock, botId, code) {
+    // Sirf ACTIVE socket ka close process karo — stale storm sockets ignore
+    const acc = global.client.accounts.get(botId);
+    if (acc && acc._sock && acc._sock !== sock) {
+        log(`Stale socket closed for ${botId} — ignoring`, 'warn');
+        return;
+    }
+    log(`Bot ${chalk.red(botId)} disconnected (code: ${code})`, 'error');
+
+    // connecting lock release (warna agli startBot deadlock ho jati)
+    const st = reconnectState.get(botId);
+    if (st) st.connecting = false;
+
+    if (acc?._intervalId) clearInterval(acc._intervalId);
+    global.client.accounts.delete(botId);
+    const i = global.client.onlines.indexOf(botId);
+    if (i > -1) global.client.onlines.splice(i, 1);
+    global.client.handleReply.delete(botId);
+    global.client.handleReaction.delete(botId);
+    global.data.allThreadID.delete(botId);
+
+    if (code === DisconnectReason.loggedOut || code === 401 || code === 403) {
+        log(`Bot ${chalk.red(botId)} logged out. Removing.`, 'error');
+        rmSession(botId).catch(() => {});
+        deleteUser(botId).catch(() => {});
+        sessionSync.backupNow('logout').catch(() => {});
+    } else {
+        scheduleReconnect(botId);
+    }
+}
+
+function attachLifecycle(sock, botId) {
+    if (sock.__lifecycleAttached) return; // duplicate handler guard
+    sock.__lifecycleAttached = true;
+    sock.ev.on('connection.update', async ({ connection, lastDisconnect }) => {
+        if (connection === 'open') {
+            const st = reconnectState.get(botId);
+            if (st) { st.attempts = 0; st.connecting = false; } // success — reset backoff + lock
+            const name = sock.user?.name || botId;
+            await bootBot(sock, botId, name);
+        }
+        if (connection === 'close') {
+            const code = lastDisconnect?.error?.output?.statusCode;
+            handleDisconnect(sock, botId, code);
+        }
+    });
+}
+
 // ── Start bot from saved session ─────────────────────────────────────────
 
 async function startBot(botId) {
@@ -518,39 +594,30 @@ async function startBot(botId) {
         return;
     }
 
-    const { sock, saveCreds } = await makeSocket(sessionPath);
-    sock.ev.on('creds.update', () => { saveCreds(); sessionSync.markDirty(); });
+    // STORM GUARD: agar isi bot ka connect already chal raha hai to duplicate skip
+    const st = reconnectState.get(botId) || { connecting: false, attempts: 0 };
+    if (st.connecting) {
+        log(`startBot(${botId}) already in progress — duplicate skipped`, 'warn');
+        return;
+    }
+    st.connecting = true;
+    reconnectState.set(botId, st);
 
-    sock.ev.on('connection.update', async ({ connection, lastDisconnect }) => {
-        if (connection === 'open') {
-            const name = sock.user?.name || botId;
-            await bootBot(sock, botId, name);
-        }
-
-        if (connection === 'close') {
-            const code = lastDisconnect?.error?.output?.statusCode;
-            log(`Bot ${chalk.red(botId)} disconnected (code: ${code})`, 'error');
-
-            const acc = global.client.accounts.get(botId);
-            if (acc?._intervalId) clearInterval(acc._intervalId);
-            global.client.accounts.delete(botId);
-            const i = global.client.onlines.indexOf(botId);
-            if (i > -1) global.client.onlines.splice(i, 1);
-
-            if (code === DisconnectReason.loggedOut || code === 401 || code === 403) {
-                log(`Bot ${chalk.red(botId)} logged out. Removing.`, 'error');
-                await rmSession(botId);
-                await deleteUser(botId);
-                sessionSync.backupNow('logout').catch(() => {}); // backup refresh — dead session restore na ho
-            } else {
-                log(`Reconnecting ${chalk.blueBright(botId)} in 5s...`, 'warn');
-                setTimeout(() => startBot(botId), 5000);
-            }
-        }
-    });
+    try {
+        const { sock, saveCreds } = await makeSocket(sessionPath);
+        sock.ev.on('creds.update', () => { saveCreds(); sessionSync.markDirty(); });
+        attachLifecycle(sock, botId); // SIRF EK handler (open → bootBot, close → handleDisconnect)
+    } catch (err) {
+        st.connecting = false;
+        throw err;
+    }
 }
 
 async function bootBot(sock, botId, name) {
+    // Lifecycle sabse pehle — finalizeSession se aane wale sockets ke liye
+    // (startBot wale pe guard laga hota hai, double attach nahi hota)
+    attachLifecycle(sock, botId);
+
     if (global.client.accounts.has(botId)) {
         const acc = global.client.accounts.get(botId);
         acc._sock = sock;
@@ -587,34 +654,6 @@ async function bootBot(sock, botId, name) {
 
     const acc = global.client.accounts.get(botId);
     if (acc) acc._intervalId = intervalId;
-
-    // Attach disconnect/reconnect handler to this socket
-    // (needed when socket comes directly from finalizeSession, not from startBot)
-    sock.ev.on('connection.update', async ({ connection, lastDisconnect }) => {
-        if (connection === 'close') {
-            const code = lastDisconnect?.error?.output?.statusCode;
-            log(`Bot ${chalk.red(botId)} disconnected (code: ${code})`, 'error');
-
-            const a = global.client.accounts.get(botId);
-            if (a?._intervalId) clearInterval(a._intervalId);
-            global.client.accounts.delete(botId);
-            const i = global.client.onlines.indexOf(botId);
-            if (i > -1) global.client.onlines.splice(i, 1);
-            global.client.handleReply.delete(botId);
-            global.client.handleReaction.delete(botId);
-            global.data.allThreadID.delete(botId);
-
-            if (code === DisconnectReason.loggedOut || code === 401 || code === 403) {
-                log(`Bot ${chalk.red(botId)} logged out. Removing.`, 'error');
-                await rmSession(botId);
-                await deleteUser(botId);
-                sessionSync.backupNow('logout').catch(() => {}); // backup refresh — dead session restore na ho
-            } else {
-                log(`Reconnecting ${chalk.blueBright(botId)} in 5s...`, 'warn');
-                setTimeout(() => startBot(botId), 5000);
-            }
-        }
-    });
 
     require('./system/listen.js')({ sock, models });
 
