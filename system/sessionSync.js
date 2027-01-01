@@ -139,6 +139,11 @@ function markDirty(delayMs = DEBOUNCE_MS) {
 async function restore() {
     if (!enabled()) return false;
     try {
+        // 1MB se bare files pe Contents API 'content' field return NAHI karta
+        // (sirf metadata) — backup 1MB cross karte hi restore 'unexpected
+        // end of file' se fail hota tha (1 Jan 2027 live incident). Isliye
+        // pehle existence Contents API se check karo, phir RAW URL se
+        // download karo (no size limit, no base64 overhead).
         const res = await gh('GET', repoPath(`/contents/${BACKUP_FILE}`));
         if (!res.ok) {
             if (res.status === 404) {
@@ -147,12 +152,20 @@ async function restore() {
             }
             throw new Error(`lookup failed: ${res.status} ${res.text.slice(0, 120)}`);
         }
-        const buf = Buffer.from(String(res.json.content).replace(/\n/g, ''), 'base64');
+
+        // Raw download (private repo pe token header ke sath chalta hai)
+        const rawRes = await fetch(`https://raw.githubusercontent.com/${GH_BACKUP}/main/${BACKUP_FILE}`, {
+            headers: { 'Authorization': `Bearer ${GH_TOKEN}`, 'User-Agent': 'whatsapp-bot-session-sync' }
+        });
+        if (!rawRes.ok) throw new Error(`raw download failed: ${rawRes.status}`);
+        const buf = Buffer.from(await rawRes.arrayBuffer());
+        if (buf.length < 100) throw new Error('backup file suspiciously small');
+
         const tmp = path.join(os.tmpdir(), `wa-restore-${Date.now()}.tar.gz`);
         fs.writeFileSync(tmp, buf);
         await run('tar', ['xzf', tmp, '-C', process.cwd()]);
         fs.removeSync(tmp);
-        logger('Session backup RESTORED from GitHub.', 'system');
+        logger(`Session backup RESTORED from GitHub (${(buf.length / 1024).toFixed(0)}KB).`, 'system');
         return true;
     } catch (err) {
         logger(`Session restore failed: ${err.message}`, 'error');
