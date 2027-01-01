@@ -1,8 +1,8 @@
-const fs    = require('fs-extra');
-const path  = require('path');
-const yts   = require('yt-search');
+const fs     = require('fs-extra');
+const path   = require('path');
+const yts    = require('yt-search');
 const { execFile, execSync } = require('child_process');
-const ytApi = require('../../system/ytApi.js');
+const ytApi  = require('../../system/ytApi.js');
 
 const BORDER    = '█▬▬ஜ۩۞۩ஜ▬▬▬█';
 const BOX       = '█▬▬▬▬▬▬▬▬▬▬▬▬█';
@@ -12,17 +12,17 @@ let FFMPEG = '';
 try {
     FFMPEG = execSync('which ffmpeg', { timeout: 3000 }).toString().trim();
 } catch {
-    FFMPEG = '/nix/store/y7m7h744qpw8hidkkxnhx7wzgv59w287-replit-runtime-path/bin/ffmpeg';
+    FFMPEG = '';
 }
 
 module.exports.config = {
     name: 'music',
-    version: '5.0',
+    version: '6.0',
     permission: 0,
     category: 'Media',
-    cooldowns: 15,
+    cooldowns: 10,
     prefix: true,
-    description: 'Download YouTube audio. Usage: .music <song name or URL>'
+    description: 'Download YouTube audio (M4A). Usage: .music <song name or URL>'
 };
 
 module.exports.run = async function({ sock, msg, args }) {
@@ -37,6 +37,7 @@ module.exports.run = async function({ sock, msg, args }) {
     let ytUrl = args[0];
     let title = args.join(' ');
 
+    // Naam se search (npm yt-search package)
     if (!ytUrl.match(/youtu/)) {
         try {
             const r = await yts(args.join(' '));
@@ -51,53 +52,64 @@ module.exports.run = async function({ sock, msg, args }) {
         }
     }
 
-    fs.ensureDirSync(CACHE_DIR);
-    const stamp    = Date.now();
-    const rawPath  = path.join(CACHE_DIR, `music_raw_${stamp}.mp3`);
-    const encPath  = path.join(CACHE_DIR, `music_enc_${stamp}.mp3`);
+    await fs.ensureDir(CACHE_DIR);
+    const stamp   = Date.now();
+    const rawPath = path.join(CACHE_DIR, `music_raw_${stamp}.m4a`);
 
     try {
-        // ── STREAMING download (RAM-safe — bot freeze/OOM fix) ──
-        const { title: apiTitle } = await ytApi.getAudioToFile(ytUrl, rawPath);
-        if (apiTitle) title = apiTitle;
+        // ── Title info se (fast) ──
+        let finalTitle = title;
+        try {
+            const info = await ytApi.fetchInfo(ytUrl);
+            if (info.title) finalTitle = info.title;
+        } catch {} // info fail ho to search-wala title use hoga
 
-        // Re-encode with ffmpeg (file → file, dono streams — event loop free)
+        // ── STREAMING audio download (RAM-safe) ──
+        await ytApi.downloadAudioToFile(ytUrl, rawPath);
+
+        // ffmpeg ho to universal MP3 re-encode, warna M4A direct (WhatsApp chalata hai)
+        let sendPath = rawPath;
+        let mimetype = 'audio/mp4';
+        let fileName = `${finalTitle}.m4a`;
+
         if (FFMPEG && fs.existsSync(FFMPEG)) {
-            await new Promise((resolve, reject) => {
-                execFile(FFMPEG, [
-                    '-y', '-i', rawPath,
-                    '-vn', '-acodec', 'libmp3lame', '-q:a', '2', '-ar', '44100',
-                    encPath
-                ], { timeout: 120000 }, (err) => {
-                    if (err) reject(err); else resolve();
+            const mp3Path = path.join(CACHE_DIR, `music_enc_${stamp}.mp3`);
+            try {
+                await new Promise((resolve, reject) => {
+                    execFile(FFMPEG, [
+                        '-y', '-i', rawPath,
+                        '-vn', '-acodec', 'libmp3lame', '-q:a', '2', '-ar', '44100',
+                        mp3Path
+                    ], { timeout: 120000 }, (err) => {
+                        if (err) reject(err); else resolve();
+                    });
                 });
-            });
-            try { await fs.unlink(rawPath); } catch {}
-        } else {
-            // No ffmpeg — send raw file
-            await fs.rename(rawPath, encPath);
+                await fs.unlink(rawPath);
+                sendPath = mp3Path;
+                mimetype = 'audio/mpeg';
+                fileName = `${finalTitle}.mp3`;
+            } catch {
+                // encode fail → M4A hi bhejo
+                sendPath = rawPath;
+            }
         }
 
-        if (!fs.existsSync(encPath)) throw new Error('Audio encoding failed');
-
-        // Send title first, then audio (caption not supported on audio in WhatsApp)
+        // Title pehle, phir audio (WhatsApp audio pe caption support nahi)
         await sock.sendMessage(jid, {
-            text: `${BORDER}\n\n${BOX}\n█  🎵 *${title}*  █\n${BOX}`
+            text: `${BORDER}\n\n${BOX}\n█  🎵 *${finalTitle}*  █\n${BOX}`
         }, { quoted: msg });
 
-        // { url: encPath } — Baileys khud file padhta hai, koi readFileSync nahi
         await sock.sendMessage(jid, {
-            audio: { url: encPath },
-            mimetype: 'audio/mpeg',
+            audio: { url: sendPath },
+            mimetype,
             ptt: false,
-            fileName: `${title}.mp3`
+            fileName: fileName.replace(/[\\/:*?"<>|]/g, '')
         });
 
-        try { await fs.unlink(encPath); } catch {}
+        try { await fs.unlink(sendPath); } catch {}
 
     } catch (e) {
         try { if (fs.existsSync(rawPath)) await fs.unlink(rawPath); } catch {}
-        try { if (fs.existsSync(encPath)) await fs.unlink(encPath); } catch {}
         console.log('[Music error]', e.message);
         return sock.sendMessage(jid, {
             text: `${BORDER}\n\n${BOX}\n█  ❌ Download failed: ${e.message}  █\n${BOX}`

@@ -1,7 +1,7 @@
 const axios = require('axios');
 const fs    = require('fs-extra');
 const path  = require('path');
-const ytApi = require('../../system/ytApi.js');
+const ytFlow = require('../../system/ytFlow.js');
 
 const CACHE_DIR = path.join(process.cwd(), 'cache');
 const API_KEY   = 'raza_vCNgoUaNiWvUXgQAy1qIxtgEpu7L6q6J'; // sirf TikTok ke liye
@@ -22,9 +22,9 @@ function extractUrl(text) {
 
 module.exports.config = {
     name: 'autodownload',
-    version: '1.1',
+    version: '2.0',
     type: 'message',
-    description: 'Auto-download TikTok and YouTube links sent in group'
+    description: 'YouTube links pe format prompt + TikTok auto-download'
 };
 
 module.exports.run = async function({ sock, event, botid }) {
@@ -46,18 +46,20 @@ module.exports.run = async function({ sock, event, botid }) {
         const detected = extractUrl(body.trim());
         if (!detected) return;
 
+        // Sirf URL-dominant message pe trigger (normal baat-cheet me URL aaye to ignore)
+        const stripped = body.trim().replace(detected.url, '').trim();
+        if (stripped.length > 30) return;
+
         const urlKey = `${jid}_${detected.url}`;
         if (recentUrls.has(urlKey)) return;
         recentUrls.add(urlKey);
         setTimeout(() => recentUrls.delete(urlKey), 30000);
 
-        fs.ensureDirSync(CACHE_DIR);
-        const encUrl = encodeURIComponent(detected.url);
-
         if (detected.type === 'youtube') {
-            await handleYouTube(sock, detected.url, encUrl, jid, msg);
+            // ── NAYA FLOW: pehle format poocho, user chune to download ──
+            await handleYouTube(sock, detected.url, jid, msg, botid, sender);
         } else if (detected.type === 'tiktok') {
-            await handleTikTok(sock, detected.url, encUrl, jid, msg);
+            await handleTikTok(sock, detected.url, jid, msg);
         }
 
     } catch (e) {
@@ -65,43 +67,19 @@ module.exports.run = async function({ sock, event, botid }) {
     }
 };
 
-async function handleYouTube(sock, url, encUrl, jid, msg) {
-    const filePath = path.join(CACHE_DIR, `autodl_yt_${Date.now()}.mp4`);
+async function handleYouTube(sock, url, jid, msg, botid, sender) {
     try {
-        // no loading message — send result directly
-        // ── STREAMING download (RAM-safe) — 480p default: group auto-dl
-        //    me speed zyada matter karti hai, 720p+ files bhi hoti hain
-        const { title, quality } = await ytApi.getVideoToFile(url, filePath, '480p');
-
-        const size = fs.statSync(filePath).size;
-        const VIDEO_LIMIT = 60 * 1024 * 1024;
-
-        if (size > VIDEO_LIMIT) {
-            await sock.sendMessage(jid, {
-                document: { url: filePath },
-                fileName: `${title || 'YouTube Video'}.mp4`,
-                mimetype: 'video/mp4',
-                caption: `${BORDER}\n\n${BOX}\n█  🎬 ${title || 'YouTube Video'}  █\n█  📹 ${quality || '480p'}  █\n${BOX}`
-            }, { quoted: msg });
-        } else {
-            await sock.sendMessage(jid, {
-                video: { url: filePath },
-                mimetype: 'video/mp4',
-                caption: `${BORDER}\n\n${BOX}\n█  🎬 ${title || 'YouTube Video'}  █\n█  📹 ${quality || '480p'}  █\n${BOX}`
-            }, { quoted: msg });
-        }
-
-        try { fs.unlinkSync(filePath); } catch {}
+        // Info fetch + format prompt (ytformat event reply sambhalega)
+        await ytFlow.askFormat(sock, jid, botid, sender, url, {});
     } catch (e) {
-        try { if (fs.existsSync(filePath)) fs.unlinkSync(filePath); } catch {}
         console.log('[AutoDL YT error]', e.message);
     }
 }
 
-async function handleTikTok(sock, url, encUrl, jid, msg) {
+async function handleTikTok(sock, url, jid, msg) {
+    const filePath = path.join(CACHE_DIR, `autodl_tt_${Date.now()}.mp4`);
     try {
-        // no loading message — send result directly
-
+        const encUrl = encodeURIComponent(url);
         const apiRes = await axios.get(
             `https://api.kraza.qzz.io/download/tiktok?url=${encUrl}&apikey=${API_KEY}`,
             { timeout: 30000 }
@@ -110,7 +88,6 @@ async function handleTikTok(sock, url, encUrl, jid, msg) {
 
         const videoUrl = apiRes.data.result.video_nowm;
         const title    = apiRes.data.result.title || 'TikTok Video';
-        const filePath = path.join(CACHE_DIR, `autodl_tt_${Date.now()}.mp4`);
 
         const dl = await axios.get(videoUrl, {
             responseType: 'arraybuffer', timeout: 180000, maxRedirects: 10,
@@ -119,13 +96,14 @@ async function handleTikTok(sock, url, encUrl, jid, msg) {
         fs.writeFileSync(filePath, Buffer.from(dl.data));
 
         await sock.sendMessage(jid, {
-            video: fs.readFileSync(filePath),
+            video: { url: filePath },
             mimetype: 'video/mp4',
             caption: `${BORDER}\n\n${BOX}\n█  🎵 ${title}  █\n${BOX}`
         }, { quoted: msg });
 
         try { fs.unlinkSync(filePath); } catch {}
     } catch (e) {
+        try { if (fs.existsSync(filePath)) fs.unlinkSync(filePath); } catch {}
         console.log('[AutoDL TT error]', e.message);
     }
 }
