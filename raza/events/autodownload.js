@@ -1,10 +1,9 @@
-const axios = require('axios');
-const fs    = require('fs-extra');
-const path  = require('path');
-const ytFlow = require('../../system/ytFlow.js');
+const fs      = require('fs-extra');
+const path    = require('path');
+const ytFlow  = require('../../system/ytFlow.js');
+const ttApi   = require('../../system/ttApi.js');
 
 const CACHE_DIR = path.join(process.cwd(), 'cache');
-const API_KEY   = 'raza_vCNgoUaNiWvUXgQAy1qIxtgEpu7L6q6J'; // sirf TikTok ke liye
 const BORDER    = '█▬▬ஜ۩۞۩ஜ▬▬▬█';
 const BOX       = '█▬▬▬▬▬▬▬▬▬▬▬▬█';
 
@@ -77,33 +76,38 @@ async function handleYouTube(sock, url, jid, msg, botid, sender) {
 }
 
 async function handleTikTok(sock, url, jid, msg) {
-    const filePath = path.join(CACHE_DIR, `autodl_tt_${Date.now()}.mp4`);
     try {
-        const encUrl = encodeURIComponent(url);
-        const apiRes = await axios.get(
-            `https://api.kraza.qzz.io/download/tiktok?url=${encUrl}&apikey=${API_KEY}`,
-            { timeout: 30000 }
-        );
-        if (!apiRes.data?.status || !apiRes.data?.result?.video_nowm) throw new Error('No TikTok video URL');
+        const info = await ttApi.fetchInfo(url);
+        const label = info.nickname || info.username || 'TikTok';
 
-        const videoUrl = apiRes.data.result.video_nowm;
-        const title    = apiRes.data.result.title || 'TikTok Video';
+        // Slideshow post — images bhejo
+        if (info.type === 'image' && info.images?.length) {
+            const stamp = Date.now();
+            const dir = path.join(CACHE_DIR, `autodl_tt_imgs_${stamp}`);
+            const { paths } = await ttApi.downloadImages(url, dir, 'tt');
+            await sock.sendMessage(jid, {
+                text: `${BORDER}\n\n${BOX}\n█  🖼 ${label} — ${paths.length} photos  █\n${BOX}`
+            }, { quoted: msg });
+            for (const p of paths) {
+                await sock.sendMessage(jid, { image: { url: p } }).catch(() => {});
+                try { fs.unlinkSync(p); } catch {}
+            }
+            try { fs.rmdirSync(dir); } catch {}
+            return;
+        }
 
-        const dl = await axios.get(videoUrl, {
-            responseType: 'arraybuffer', timeout: 180000, maxRedirects: 10,
-            headers: { 'User-Agent': 'Mozilla/5.0' }
-        });
-        fs.writeFileSync(filePath, Buffer.from(dl.data));
+        // Video post — no-watermark MP4
+        const filePath = path.join(CACHE_DIR, `autodl_tt_${Date.now()}.mp4`);
+        const { info: vinfo } = await ttApi.downloadVideo(url, filePath);
 
         await sock.sendMessage(jid, {
             video: { url: filePath },
             mimetype: 'video/mp4',
-            caption: `${BORDER}\n\n${BOX}\n█  🎵 ${title}  █\n${BOX}`
+            caption: `${BORDER}\n\n${BOX}\n█  🎬 ${vinfo.nickname || vinfo.username || label}  █\n█  📱 TikTok • No Watermark  █\n${BOX}`
         }, { quoted: msg });
 
         try { fs.unlinkSync(filePath); } catch {}
     } catch (e) {
-        try { if (fs.existsSync(filePath)) fs.unlinkSync(filePath); } catch {}
         console.log('[AutoDL TT error]', e.message);
     }
 }
