@@ -28,6 +28,32 @@ const VIDEO_QUALITIES = ['2160', '1440', '1080', '720', '480', '360', '240', '14
 const MAX_VIDEO_BYTES = 80 * 1024 * 1024;  // 80MB (WhatsApp doc limit ~100MB, RAM-safe)
 const MAX_AUDIO_BYTES = 25 * 1024 * 1024;  // 25MB
 
+/**
+ * yt-search (npm) — timeout wrapper ke sath.
+ * yt-search kabhi kabhi YouTube rate-limit pe hang ho jata hai (koi built-in
+ * timeout nahi) — poore bot ko freeze kar deta tha. Is wrapper me 20s hard
+ * timeout hai. YTS_INSTANCE lazy init hota hai (RAM bachane ke liye startup
+ * pe load nahi).
+ */
+let YTS_INSTANCE = null;
+
+async function searchYouTube(query, timeoutMs = 20000) {
+    if (!YTS_INSTANCE) YTS_INSTANCE = require('yt-search');
+    const searchFn = YTS_INSTANCE.default || YTS_INSTANCE;
+
+    let timer = null;
+    try {
+        return await Promise.race([
+            searchFn(query),
+            new Promise((_, rej) => {
+                timer = setTimeout(() => rej(new Error('Search timeout — dobara try karein')), timeoutMs);
+            })
+        ]);
+    } finally {
+        if (timer) clearTimeout(timer);
+    }
+}
+
 // ── Concurrency limiter (Render free = 512MB RAM) ─────────────────────────
 const MAX_CONCURRENT_DL = 2;
 let activeDownloads = 0;
@@ -190,6 +216,7 @@ function fmtSize(bytes) {
 
 module.exports = {
     fetchInfo,
+    searchYouTube,
     buildDownloadUrl,
     downloadToFile,
     downloadVideoToFile,

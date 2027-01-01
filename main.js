@@ -22,6 +22,10 @@ const log    = require('./utility/logs.js');
 const { createUser, addUser, deleteUser, rmSession } = require('./system/editconfig.js');
 const utils  = require('./utility/utils.js');
 const sessionSync = require('./system/sessionSync.js');
+const healthGuard = require('./system/healthGuard.js');
+
+// Zombie/OOM prevention — memory watchdog + crash pe clean exit
+healthGuard.start();
 
 global.client = {
     commands:        new Map(),
@@ -318,8 +322,17 @@ async function makeSocket(sessionPath) {
     const { state, saveCreds } = await useMultiFileAuthState(sessionPath);
     let version;
     try {
-        const r = await fetchLatestBaileysVersion();
+        // fetchLatestBaileysVersion ka koi built-in timeout NAHI hai — network
+        // issue pe forever hang (reconnect freeze ka ek source). 10s cap.
+        let timer = null;
+        const r = await Promise.race([
+            fetchLatestBaileysVersion(),
+            new Promise((_, rej) => {
+                timer = setTimeout(() => rej(new Error('version fetch timeout')), 10000);
+            })
+        ]);
         version = r.version;
+        if (timer) clearTimeout(timer);
     } catch {
         version = [2, 3000, 1015901307];
     }

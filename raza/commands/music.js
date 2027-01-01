@@ -1,6 +1,5 @@
 const fs     = require('fs-extra');
 const path   = require('path');
-const yts    = require('yt-search');
 const { execFile, execSync } = require('child_process');
 const ytApi  = require('../../system/ytApi.js');
 
@@ -37,10 +36,10 @@ module.exports.run = async function({ sock, msg, args }) {
     let ytUrl = args[0];
     let title = args.join(' ');
 
-    // Naam se search (npm yt-search package)
+    // Naam se search (npm yt-search — timeout-protected wrapper)
     if (!ytUrl.match(/youtu/)) {
         try {
-            const r = await yts(args.join(' '));
+            const r = await ytApi.searchYouTube(args.join(' '));
             const v = r.videos[0];
             if (!v) throw new Error('No results found');
             ytUrl  = v.url;

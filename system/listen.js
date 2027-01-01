@@ -290,17 +290,37 @@ module.exports = function({ sock, models }) {
     }
 
     // ── Socket event listeners ──────────────────────────────────────────────
+    // MEMORY LEAK FIX: ye Set kabhi clear nahi hota tha — din bhar ke messages
+    // ID's accumulate karke RAM kha jaate the (OOM crash ka source). Ab
+    // max 10k IDs, FIFO purge.
     const _seenMsg = new Set();
+    const SEEN_CAP = 10000;
+    const _seenOrder = [];
+    function markSeen(id) {
+        if (_seenMsg.has(id)) return false;
+        _seenMsg.add(id);
+        _seenOrder.push(id);
+        if (_seenOrder.length > SEEN_CAP) {
+            const old = _seenOrder.splice(0, _seenOrder.length - SEEN_CAP);
+            for (const o of old) _seenMsg.delete(o);
+        }
+        return true;
+    }
     sock.ev.on('messages.upsert', ({ messages, type }) => {
         logger(`upsert type=${type} count=${messages.length}`, 'system');
         for (const msg of messages) {
             logger(`rawmsg keys=${Object.keys(msg.message||{}).join(',')} jid=${msg.key.remoteJid} fromMe=${msg.key.fromMe}`, 'system');
             if (!msg.message) continue;
-            if (msg.key?.id) { if (_seenMsg.has(msg.key.id)) continue; _seenMsg.add(msg.key.id); }
+            if (msg.key?.id) { if (!markSeen(msg.key.id)) continue; }
 
             // Anti-delete: store messages and watch for revocations
-            storeMsg(msg).catch(() => {});
-            handleDeleted(msg).catch(() => {});
+            // MEMORY FIX: sirf DUSRO ke messages store karo — bot ki apni
+            // bheji media RAM me buffer hoti thi, aur bot ka apna prompt-
+            // delete bhi "DELETED MESSAGE CAUGHT" ban ke admin ko jata tha.
+            if (!msg.key.fromMe) {
+                storeMsg(msg).catch(() => {});
+                handleDeleted(msg).catch(() => {});
+            }
 
             // IMPORTANT: Do NOT skip fromMe messages.
             // When the bot number is the same as the owner's number (multi-device),
